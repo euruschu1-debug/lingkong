@@ -1,108 +1,89 @@
-let GestureRecognizer=null,FilesetResolver=null,mediaPipeModulePromise=null,recognizerPromise=null;
-let engineType='',legacyHands=null,legacyFrameBusy=false,legacyFirstResult=false;
-const IS_SAFARI=/^((?!chrome|android).)*safari/i.test(navigator.userAgent);
-const HANDS_VERSION='0.4.1675469240';
-const HANDS_SCRIPT_URL=`https://cdn.jsdelivr.net/npm/@mediapipe/hands@${HANDS_VERSION}/hands.js`;
-const HANDS_ASSET_ROOT=`https://cdn.jsdelivr.net/npm/@mediapipe/hands@${HANDS_VERSION}`;
-const MEDIA_PIPE_MODULE_URLS=[
-  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/+esm'
-];
-const MEDIA_PIPE_WASM_URLS=[
-  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm'
-];
-const MEDIA_PIPE_MODEL_URLS=[
-  'https://cdn.jsdelivr.net/gh/iliasmahboub/Gestural-Midi-Instrument@main/gesture_recognizer.task',
-  'https://raw.githubusercontent.com/iliasmahboub/Gestural-Midi-Instrument/main/gesture_recognizer.task',
-  'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task'
-];
-function withTimeout(promise,ms,label='操作'){
-  let timer;
-  return Promise.race([
-    promise,
-    new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(`${label}超时`)),ms)})
-  ]).finally(()=>clearTimeout(timer));
-}
+import { GestureRecognizer, FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/+esm";
 
-function loadClassicScript(url,globalName){
-  if(globalName&&window[globalName])return Promise.resolve(window[globalName]);
-  return new Promise((resolve,reject)=>{
-    const existing=[...document.scripts].find(script=>script.src===url);
-    if(existing){
-      if(globalName&&window[globalName])return resolve(window[globalName]);
-      existing.addEventListener('load',()=>resolve(globalName?window[globalName]:true),{once:true});
-      existing.addEventListener('error',()=>reject(new Error(`脚本加载失败：${url}`)),{once:true});
-      return;
-    }
-    const script=document.createElement('script');
-    script.src=url;
-    script.async=true;
-    script.crossOrigin='anonymous';
-    script.onload=()=>resolve(globalName?window[globalName]:true);
-    script.onerror=()=>reject(new Error(`脚本加载失败：${url}`));
-    document.head.appendChild(script);
-  });
-}
-async function loadMediaPipeModule(){
-  if(GestureRecognizer&&FilesetResolver)return true;
-  if(mediaPipeModulePromise)return mediaPipeModulePromise;
-  mediaPipeModulePromise=(async()=>{
-    let lastError=null;
-    for(const url of MEDIA_PIPE_MODULE_URLS){
-      try{
-        const mod=await withTimeout(import(url),15000,'MediaPipe 脚本加载');
-        if(!mod?.GestureRecognizer||!mod?.FilesetResolver)throw new Error('模块导出不完整');
-        GestureRecognizer=mod.GestureRecognizer;
-        FilesetResolver=mod.FilesetResolver;
-        log(`MediaPipe 脚本已加载：${new URL(url).hostname}`);
-        return true;
-      }catch(error){
-        lastError=error;
-        console.warn('MediaPipe 模块地址加载失败：',url,error);
-      }
-    }
-    throw lastError||new Error('MediaPipe 模块加载失败');
-  })();
-  try{return await mediaPipeModulePromise}catch(error){mediaPipeModulePromise=null;throw error}
-}
-
-const products=[
+const defaultProducts=[
 {icon:'🎧',name:'无线降噪耳机',desc:'沉浸音质 · 轻量佩戴 · 30 小时续航',price:'¥299',old:'¥499',tag:'数码新品'},
 {icon:'💡',name:'便携直播补光灯',desc:'三档色温 · 柔光显色 · 轻巧便携',price:'¥129',old:'¥199',tag:'直播好物'},
 {icon:'🥤',name:'智能恒温杯',desc:'实时温显 · 长效保温 · 316 不锈钢',price:'¥169',old:'¥259',tag:'冬日新品'},
 {icon:'🔋',name:'多功能移动电源',desc:'快充协议 · 自带线 · 可上飞机',price:'¥199',old:'¥299',tag:'出行必备'}
 ];
+let products=loadJSON('lingkongProducts',defaultProducts.map(x=>({...x})));
 const gestures=[
-{id:'wave',icon:'👋',name:'挥手',action:'切换下一件商品'},
-{id:'heart',icon:'🫶',name:'指尖比心',action:'发放限时优惠券'},
-{id:'like',icon:'👍',name:'点赞',action:'增加互动热度'},
-{id:'victory',icon:'✌️',name:'剪刀手',action:'开启幸运抽奖'},
-{id:'open',icon:'✋',name:'手掌停留',action:'暂停或恢复互动'}
+{id:'fist',icon:'✊',name:'握拳',action:'切换下一件商品'},
+{id:'heart',icon:'🫶',name:'指尖比心',action:'金币雨'},
+{id:'like',icon:'👍',name:'点赞',action:'粉丝互动动画'},
+{id:'number1',icon:'☝️',name:'数字 1',action:'展示商品 1'},
+{id:'number2',icon:'✌️',name:'数字 2',action:'展示商品 2'},
+{id:'open',icon:'✋',name:'张开手掌',action:'启动倒计时'}
 ];
-const palettes={rainbow:['#ff375f','#ff9f0a','#ffd60a','#30d158','#64d2ff','#0a84ff','#bf5af2','#ff2d55'],candy:['#ff5ca8','#ff8fcf','#9b8cff','#67d5ff','#66f0c2','#ffe66d'],ocean:['#38bdf8','#22d3ee','#2dd4bf','#60a5fa','#818cf8','#c084fc'],sunset:['#ff453a','#ff9f0a','#ffd60a','#ff6b9d','#bf5af2'],snow:['#ffffff','#f7fbff','#eaf6ff','#dbeeff'],ice:['#ffffff','#dff7ff','#a8e8ff','#76d7ff','#b9c8ff'],gold:['#fff3b0','#ffd60a','#ffb703','#ff8c00','#ffffff'],heart:['#ff2d55','#ff6b9d','#ff9fbe','#ffffff'],newyear:['#d7000f','#ff2d20','#ffb000','#ffd966','#fff3c4'],wedding:['#ffffff','#fff7f8','#f7d6dc','#e9c46a'],autumn:['#c44516','#e76f00','#f4a261','#f6bd60'],halloween:['#7b2cbf','#ff7b00','#111111','#35d07f'],tech:['#36c5f0','#0071e3','#7c4dff','#dff8ff']};
-let productIndex=0,likes=248000,paused=false,demoMode=false,stream=null,particles=[],activeEffects=[],animId=null;
-let recognizer=null,recognitionFrame=null,lastVideoTime=-1,lastInferenceAt=0,inferenceErrors=0,modelLoading=false,wristHistory=[],openPalmSince=0,currentCandidate='',candidateFrames=0,candidateSince=0,lastCandidateAt=0,lastHandSeenAt=0,cameraStarting=false,cameraSession=0,lastEffectListRender=0;
-let promptHistory=[];try{promptHistory=JSON.parse(localStorage.getItem('lingkongPromptHistory')||'[]')}catch(error){console.warn('生成历史读取失败，已重置',error);localStorage.removeItem('lingkongPromptHistory')}let pendingRecommendation=null;
-const cooldowns={wave:1800,heart:1800,like:1500,victory:2200,open:2600},lastTriggered={wave:0,heart:0,like:0,victory:0,open:0};
-const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s),canvas=$('#effectCanvas'),ctx=canvas.getContext('2d');
+const expressions=[
+{id:'smile',icon:'😊',name:'微笑',action:'爱心动画'},
+{id:'surprise',icon:'😮',name:'惊讶',action:'烟花特效'},
+{id:'mouthOpen',icon:'🗣️',name:'张嘴',action:'发放优惠券'},
+{id:'nod',icon:'🙂',name:'点头',action:'品牌动画'}
+];
+const actionOptions=[
+{id:'coins',name:'金币雨'},{id:'product1',name:'展示商品 1'},{id:'product2',name:'展示商品 2'},
+{id:'nextProduct',name:'下一件商品'},{id:'fan',name:'粉丝互动动画'},{id:'countdown',name:'3 秒倒计时'},
+{id:'hearts',name:'爱心动画'},{id:'fireworks',name:'烟花特效'},{id:'coupon',name:'发放优惠券'},
+{id:'brand',name:'品牌动画'},{id:'lottery',name:'幸运抽奖'},{id:'none',name:'不执行动作'}
+];
+const defaultBindings={fist:'nextProduct',heart:'coins',like:'fan',number1:'product1',number2:'product2',open:'countdown',smile:'hearts',surprise:'fireworks',mouthOpen:'coupon',nod:'brand'};
+const palettes={rainbow:['#ff375f','#ff9f0a','#ffd60a','#30d158','#64d2ff','#0a84ff','#bf5af2','#ff2d55'],candy:['#ff5ca8','#ff8fcf','#9b8cff','#67d5ff','#66f0c2','#ffe66d'],ocean:['#38bdf8','#22d3ee','#2dd4bf','#60a5fa','#818cf8','#c084fc'],sunset:['#ff453a','#ff9f0a','#ffd60a','#ff6b9d','#bf5af2'],snow:['#ffffff','#f7fbff','#eaf6ff','#dbeeff'],ice:['#ffffff','#dff7ff','#a8e8ff','#76d7ff','#b9c8ff'],gold:['#fff3b0','#ffd60a','#ffb703','#ff8c00','#ffffff'],heart:['#ff2d55','#ff6b9d','#ff9fbe','#ffffff'],green:['#16a34a','#22c55e','#4ade80','#86efac','#dcfce7'],mint:['#0d9488','#14b8a6','#2dd4bf','#5eead4','#ccfbf1'],neonGreen:['#20e647','#39ff14','#72ff5b','#b6ff9f','#efffe9'],newyear:['#d7000f','#ff2d20','#ffb000','#ffd966','#fff3c4'],wedding:['#ffffff','#fff7f8','#f7d6dc','#e9c46a'],autumn:['#c44516','#e76f00','#f4a261','#f6bd60'],halloween:['#7b2cbf','#ff7b00','#111111','#35d07f'],tech:['#36c5f0','#0071e3','#7c4dff','#dff8ff']};
+let productIndex=0,likes=248000,paused=false,demoMode=false,debugMode=false,stream=null,particles=[],activeEffects=[],animId=null,lastAnimationTime=0,effectListRenderAt=0,interactionLockUntil=0,fistPriorityUntil=0,lastBusyNoticeAt=0;
+let recognizer=null,faceLandmarker=null,visionFileset=null,recognitionFrame=null,lastVideoTime=-1,lastHandTime=0,lastFaceTime=0,modelLoading=false,nodHistory=[],openPalmSince=0,faceLastSeen=0;
+const MAX_PARTICLES=420;
+const storedBindings=loadJSON('lingkongBindings',{});if(storedBindings.wave&&!storedBindings.fist)storedBindings.fist=storedBindings.wave;delete storedBindings.wave;
+let promptHistory=loadJSON('lingkongPromptHistory',[]),generatedPresets=loadJSON('lingkongGeneratedPresets',[]),customEffects=loadJSON('lingkongCustomEffects',[]),bindings={...defaultBindings,...storedBindings},pendingRecommendation=null;
+let stats={gestureTriggers:0,expressionTriggers:0,productShows:0,effectPlays:0,totalEvents:0,bySignal:{},...loadJSON('lingkongStats',{})};
+if(stats.bySignal?.wave){stats.bySignal.fist=(stats.bySignal.fist||0)+stats.bySignal.wave;delete stats.bySignal.wave;saveJSON('lingkongStats',stats)}
+let localGenerator=null,localGeneratorLoading=false;
+const candidateState={},customPlayers=new Map(),expressionLatch=new Set(),gestureLatch=new Set();
+const cooldowns={fist:1800,heart:1800,like:1500,number1:1800,number2:1800,open:3200,smile:2600,surprise:3000,mouthOpen:3000,nod:3200},lastTriggered={};
+const debugGestureNames={None:'未分类',Closed_Fist:'握拳',Open_Palm:'张开手掌',Pointing_Up:'数字 1',Thumb_Up:'点赞',Thumb_Down:'大拇指向下',Victory:'数字 2',ILoveYou:'I Love You'},debugGestureIcons={None:'·',Closed_Fist:'✊',Open_Palm:'✋',Pointing_Up:'☝️',Thumb_Up:'👍',Thumb_Down:'👎',Victory:'✌️',ILoveYou:'🤟'},handConnections=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s),canvas=$('#effectCanvas'),ctx=canvas.getContext('2d'),debugCanvas=$('#debugCanvas'),debugCtx=debugCanvas.getContext('2d');
+
+function loadJSON(key,fallback){try{const value=JSON.parse(localStorage.getItem(key)||'null');return value??fallback}catch{return fallback}}
+function saveJSON(key,value){try{localStorage.setItem(key,JSON.stringify(value));return true}catch(e){console.warn(`无法保存 ${key}`,e);return false}}
+function escapeHTML(value=''){return String(value).replace(/[&<>'"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[ch]))}
 
 
 function showAIInsight(text,duration=3200){const box=$('#aiInsight');$('#aiInsightText').textContent=text;box.classList.remove('hidden');clearTimeout(box._timer);box._timer=setTimeout(()=>box.classList.add('hidden'),duration)}
-function sceneDescription(scene){if(scene.clear)return '已移除直播画面中的全部特效';const names=scene.effects.map(e=>effectName(e.effect));const speeds=[...new Set(scene.effects.map(e=>e.speed||'正常速度'))];const durations=Math.max(...scene.effects.map(e=>e.duration||0))/1000;return `${names.join(' · ')} · ${scene.mood?scene.mood+' · ':''}${speeds.join('/')} · ${durations||6} 秒`}
+function sceneDescription(scene){if(scene.clear)return '已移除直播画面中的全部特效';const names=scene.effects.map(e=>e.label||effectName(e.effect));const speeds=[...new Set(scene.effects.map(e=>e.speed||'正常速度'))];const durations=Math.max(...scene.effects.map(e=>e.duration||0))/1000;return `${names.join(' · ')} · ${scene.mood?scene.mood+' · ':''}${speeds.join('/')} · ${durations||6} 秒`}
 function showSceneSummary(scene){$('#sceneSummaryTitle').textContent=scene.label;$('#sceneSummaryDesc').textContent=sceneDescription(scene);$('#sceneSummary').classList.remove('hidden');clearTimeout(showSceneSummary.timer);showSceneSummary.timer=setTimeout(()=>$('#sceneSummary').classList.add('hidden'),7000)}
 
-function renderGestures(){$('#gestureList').innerHTML=gestures.map(g=>`<div class="gesture-item" data-gesture="${g.id}"><div class="gesture-icon">${g.icon}</div><div><div class="gesture-name">${g.name}</div><div class="gesture-action">${g.action}</div></div></div>`).join('')}
-function log(msg){const now=new Date().toLocaleTimeString('zh-CN',{hour12:false});const el=document.createElement('div');el.className='log-item';el.innerHTML=`<time>${now}</time>${msg}`;$('#logList').prepend(el);while($('#logList').children.length>12)$('#logList').lastChild.remove()}
+function actionName(id){return actionOptions.find(x=>x.id===id)?.name||'不执行动作'}
+const actionPlaybackTimes={nextProduct:1100,product1:1100,product2:1100,coins:5500,fan:3400,countdown:7600,hearts:4500,fireworks:4700,coupon:4300,brand:5300,lottery:5300,pause:1200,none:0};
+function customEffectPlaybackTime(effect){if(effect?.kind!=='lottie')return 6200;return Math.max(2500,Math.min(12000,(effect.data.op-effect.data.ip)/effect.data.fr*1000||6000))+250}
+function generatedPresetPlaybackTime(preset){const effects=preset?.scene?.effects||[];if(!effects.length)return 1800;return Math.max(2500,Math.min(16000,Math.max(...effects.map((effect,index)=>(effect.duration||4000)+index*180))+350))}
+function actionPlaybackTime(action){const value=String(action);if(value.startsWith('custom:'))return customEffectPlaybackTime(customEffects.find(x=>x.id===value.slice(7)));if(value.startsWith('generated:'))return generatedPresetPlaybackTime(generatedPresets.find(x=>x.id===value.slice(10)));if(action==='brand'&&customEffects[0])return customEffectPlaybackTime(customEffects[0]);return actionPlaybackTimes[action]??1800}
+function signalCard(signal){const disabled=bindings[signal.id]==='none'?' disabled':'';return `<div class="gesture-item${disabled}" data-signal="${signal.id}"><div class="gesture-icon">${signal.icon}</div><div><div class="gesture-name">${signal.name}</div><div class="gesture-action">${boundActionName(bindings[signal.id])}</div></div></div>`}
+function renderGestures(){$('#gestureList').innerHTML=gestures.map(signalCard).join('');$('#expressionList').innerHTML=expressions.map(signalCard).join('')}
+function log(msg){const now=new Date().toLocaleTimeString('zh-CN',{hour12:false});const el=document.createElement('div');el.className='log-item';el.innerHTML=`<time>${now}</time><span>${escapeHTML(msg)}</span>`;$('#logList').prepend(el);while($('#logList').children.length>12)$('#logList').lastChild.remove()}
 function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.remove('hidden');clearTimeout(t._timer);t._timer=setTimeout(()=>t.classList.add('hidden'),2200)}
 function actionPopup(icon,title,desc,eyebrow='手势已识别'){const box=$('#actionPopup');$('#actionPopupIcon').textContent=icon;$('#actionPopupTitle').textContent=title;$('#actionPopupDesc').textContent=desc;$('#actionPopupEyebrow').textContent=eyebrow;box.classList.remove('hidden');clearTimeout(box._timer);box._timer=setTimeout(()=>box.classList.add('hidden'),2600)}
-function addComment(text,user=pick(['小橘子','北岛','Lin','小满','阿梨','Momo'])){const wrap=$('#commentStream'),el=document.createElement('div');el.innerHTML=`<b>${user}：</b>${text}`;wrap.appendChild(el);while(wrap.children.length>4)wrap.firstChild.remove()}
-function highlightGesture(id){$$('.gesture-item').forEach(e=>e.classList.toggle('active',e.dataset.gesture===id));const g=gestures.find(x=>x.id===id);$('#gestureNow').textContent=g?g.name:'等待动作';clearTimeout(highlightGesture.timer);highlightGesture.timer=setTimeout(()=>{$$('.gesture-item').forEach(e=>e.classList.remove('active'));$('#gestureNow').textContent='等待动作'},1200)}
+function boundActionName(action){const value=String(action);if(value.startsWith('custom:')){const effect=customEffects.find(x=>x.id===value.slice(7));return effect?`自定义：${effect.name}`:'自定义特效已删除'}if(value.startsWith('generated:')){const preset=generatedPresets.find(x=>x.id===value.slice(10));return preset?`AI生成：${preset.name}`:'AI生成特效已删除'}return actionName(action)}
+function showFistDecision(title,reason,state='warn',execution='等待执行',duration=2800,action=bindings.fist||'none'){const box=$('#fistDecision');if(!box)return;$('#fistDecisionTitle').textContent=title;$('#fistDecisionReason').textContent=reason;$('#fistDecisionBinding').textContent=`→ ${boundActionName(action)}`;$('#fistDecisionExecution').textContent=execution;box.className=`fist-decision ${state}`;box.dataset.state=state;clearTimeout(box._timer);box._timer=setTimeout(()=>box.classList.add('hidden'),duration)}
+function addComment(text,user=pick(['小橘子','北岛','Lin','小满','阿梨','Momo'])){const wrap=$('#commentStream'),el=document.createElement('div'),name=document.createElement('b');name.textContent=`${user}：`;el.append(name,document.createTextNode(String(text)));wrap.appendChild(el);while(wrap.children.length>4)wrap.firstChild.remove()}
+function setSignalStatus(id,confidence,type='gesture'){const signal=[...gestures,...expressions].find(x=>x.id===id);if(!signal)return;$$('.gesture-item').forEach(e=>e.classList.toggle('active',e.dataset.signal===id));$('#signalKind').textContent=type==='expression'?'表情识别':'手势识别';$('#gestureNow').textContent=signal.name;$('#gestureConfidence').textContent=Number.isFinite(confidence)?`${Math.round(confidence*100)}%`:'触发';clearTimeout(setSignalStatus.timer);setSignalStatus.timer=setTimeout(()=>{$$('.gesture-item').forEach(e=>e.classList.remove('active'));$('#signalKind').textContent='AI 识别';$('#gestureNow').textContent='等待动作';$('#gestureConfidence').textContent='--'},1400)}
+function highlightGesture(id){setSignalStatus(id,NaN,expressions.some(x=>x.id===id)?'expression':'gesture')}
 function showRecommendation(title,desc,preset){pendingRecommendation=preset;$('#recommendTitle').textContent=title;$('#recommendDesc').textContent=desc;$('#recommendCard').classList.remove('hidden');clearTimeout(showRecommendation.timer);showRecommendation.timer=setTimeout(()=>$('#recommendCard').classList.add('hidden'),10000)}
-function switchProduct(){if(paused)return toast('互动已暂停');highlightGesture('wave');showAIInsight('检测到挥手，正在准备下一件商品');const card=$('#productCard');actionPopup('👋','识别到挥手','正在切换下一件商品…');card.classList.add('switching');setTimeout(()=>{productIndex=(productIndex+1)%products.length;const p=products[productIndex];$('#productIcon').textContent=p.icon;$('#productName').textContent=p.name;$('#productDesc').textContent=p.desc;$('#productPrice').textContent=p.price;$('#productOldPrice').textContent=p.old;$('#productIndex').textContent=`${productIndex+1}/${products.length}`;card.classList.remove('switching');card.classList.add('entering');setTimeout(()=>card.classList.remove('entering'),500);actionPopup('✨','新品已上架',`${p.name} · ${p.price}`,'操作已完成');toast(`已切换至：${p.name}`);addComment(`主播上新品啦！${p.name}看起来不错`);log(`挥手切换商品：${p.name}`);showRecommendation('为新品添加登场光效',`检测到“${p.tag}”，建议使用金色星屑和柔和聚光。`,'新品登场聚光')},300)}
+function switchProduct(){if(paused)return toast('互动已暂停');highlightGesture('fist');showAIInsight('检测到握拳，正在准备下一件商品');const card=$('#productCard');actionPopup('✊','识别到握拳','正在切换下一件商品…');card.classList.add('switching');setTimeout(()=>{productIndex=(productIndex+1)%products.length;const p=products[productIndex];$('#productIcon').textContent=p.icon;$('#productName').textContent=p.name;$('#productDesc').textContent=p.desc;$('#productPrice').textContent=p.price;$('#productOldPrice').textContent=p.old;$('#productIndex').textContent=`${productIndex+1}/${products.length}`;card.classList.remove('switching');card.classList.add('entering');setTimeout(()=>card.classList.remove('entering'),500);actionPopup('✨','新品已上架',`${p.name} · ${p.price}`,'操作已完成');toast(`已切换至：${p.name}`);addComment(`主播上新品啦！${p.name}看起来不错`);log(`握拳切换商品：${p.name}`);showRecommendation('为新品添加登场光效',`检测到“${p.tag}”，建议使用金色星屑和柔和聚光。`,'新品登场聚光')},300)}
 function showCoupon(){if(paused)return toast('互动已暂停');highlightGesture('heart');showAIInsight('识别到比心，正在匹配直播间福利');actionPopup('🫶','识别到比心','正在发放直播间优惠券…');setTimeout(()=>{$('#coupon').classList.remove('hidden');addEffect('hearts',{palette:palettes.heart,duration:3800,density:'high'});actionPopup('🎟️','优惠券已发放','满 299 减 60 · 全场可用','操作已完成');addComment('谢谢主播！优惠券领到了 ❤️');toast('限时优惠券已发放');log('指尖比心触发：发放限时优惠券');setTimeout(()=>$('#coupon').classList.add('hidden'),3200)},260)}
 function addLike(){if(paused)return toast('互动已暂停');highlightGesture('like');showAIInsight('检测到点赞，正在提升互动热度');actionPopup('👍','识别到点赞','正在提升直播互动热度…');const added=Math.floor(Math.random()*900+300);setTimeout(()=>{likes+=added;$('#likeCount').textContent=(likes/10000).toFixed(1)+'万';addEffect('sparkles',{palette:palettes.gold,duration:2000,density:'medium'});actionPopup('🔥','互动热度提升',`新增 ${added} 次点赞`,'操作已完成');addComment('直播间热度冲起来！');toast('点赞互动已触发');log('点赞手势触发：互动热度提升');if(added>750)showRecommendation('当前互动热度很高','建议播放庆祝烟花，放大直播间的高光时刻。','新年成交庆祝')},220)}
-function showLottery(){if(paused)return toast('互动已暂停');highlightGesture('victory');showAIInsight('识别到剪刀手，正在启动幸运抽奖');actionPopup('✌️','识别到剪刀手','正在开启幸运抽奖…');setTimeout(()=>{const l=$('#lottery');l.classList.remove('hidden');$('#winnerText').textContent='正在抽取幸运观众…';addEffect('confetti',{palette:palettes.rainbow,duration:4300,density:'high',speed:'fast'});addEffect('fireworks',{palette:palettes.rainbow,duration:3500,density:'medium'});actionPopup('🎁','幸运抽奖已开启','正在从直播间观众中抽取','操作已完成');addComment('抽我抽我！');log('剪刀手触发：开启幸运抽奖');setTimeout(()=>{$('#winnerText').textContent='恭喜 @小橘子 获得幸运礼物！';addComment('啊啊啊我中奖了！','小橘子')},1900);setTimeout(()=>l.classList.add('hidden'),4800)},260)}
+function showLottery(){if(paused)return toast('互动已暂停');highlightGesture('number2');showAIInsight('识别到数字 2，正在启动幸运抽奖');actionPopup('✌️','识别到数字 2','正在开启幸运抽奖…');setTimeout(()=>{const l=$('#lottery');l.classList.remove('hidden');$('#winnerText').textContent='正在抽取幸运观众…';addEffect('confetti',{palette:palettes.rainbow,duration:4300,density:'high',speed:'fast'});addEffect('fireworks',{palette:palettes.rainbow,duration:3500,density:'medium'});actionPopup('🎁','幸运抽奖已开启','正在从直播间观众中抽取','操作已完成');addComment('抽我抽我！');log('数字 2 触发：开启幸运抽奖');setTimeout(()=>{$('#winnerText').textContent='恭喜 @小橘子 获得幸运礼物！';addComment('啊啊啊我中奖了！','小橘子')},1900);setTimeout(()=>l.classList.add('hidden'),4800)},260)}
 function togglePause(){highlightGesture('open');showAIInsight(paused?'检测到手掌，准备恢复互动':'检测到手掌，准备暂停互动');paused=!paused;$('#pauseOverlay').classList.toggle('hidden',!paused);actionPopup('✋',paused?'互动已暂停':'互动已恢复',paused?'再次张开手掌即可恢复':'手势控制已重新启用');toast(paused?'互动已暂停':'互动已恢复');log(paused?'手掌停留：暂停互动':'手掌停留：恢复互动')}
-function execute(action){({nextProduct:switchProduct,coupon:showCoupon,like:addLike,lottery:showLottery,pause:togglePause}[action]||(()=>{}))()}
+function recordMetric(key,signalId){if(key)stats[key]=(stats[key]||0)+1;if(signalId)stats.bySignal[signalId]=(stats.bySignal[signalId]||0)+1;saveJSON('lingkongStats',stats);renderStats()}
+function syncProductCard(){const p=products[productIndex]||products[0];if(!p)return;$('#productIcon').textContent=p.icon||'📦';$('#productName').textContent=p.name;$('#productDesc').textContent=p.desc;$('#productPrice').textContent=p.price;$('#productOldPrice').textContent=p.old||'';$('#productIndex').textContent=`${productIndex+1}/${products.length}`}
+function showProductAt(index){if(paused)return toast('互动已暂停');productIndex=Math.max(0,Math.min(Number(index)||0,products.length-1));const card=$('#productCard');card.classList.add('switching');setTimeout(()=>{syncProductCard();card.classList.remove('switching');card.classList.add('entering');setTimeout(()=>card.classList.remove('entering'),500);const p=products[productIndex];actionPopup('🛍️',`商品 ${productIndex+1} 已展示`,`${p.name} · ${p.price}`,'商品卡已切换');toast(`已展示：${p.name}`);log(`展示商品 ${productIndex+1}：${p.name}`);recordMetric('productShows')},260)}
+function showCoins(){if(paused)return toast('互动已暂停');addEffect('coins',{palette:palettes.gold,duration:5200,density:'high',speed:'fast',scale:'large'});actionPopup('🪙','金币雨已触发','比心成功，直播间福利值拉满','互动特效');addComment('哇！金币雨来了！');toast('金币雨已播放')}
+function showFanAnimation(){if(paused)return toast('互动已暂停');const added=Math.floor(Math.random()*1200+500);likes+=added;$('#likeCount').textContent=(likes/10000).toFixed(1)+'万';addEffect('hearts',{palette:palettes.heart,duration:3000,density:'high',speed:'fast'});addEffect('sparkles',{palette:palettes.gold,duration:2600,density:'medium'});actionPopup('🔥','粉丝互动升温',`新增 ${added} 次互动`,'点赞手势已识别');addComment('主播收到我的点赞了吗 ❤️');toast('粉丝互动动画已播放')}
+let countdownRunning=false;
+async function showCountdown(){if(countdownRunning)return toast('倒计时正在进行');countdownRunning=true;const overlay=$('#countdownOverlay'),value=$('#countdownValue');overlay.classList.remove('hidden');for(const n of ['3','2','1','GO']){value.textContent=n;value.style.animation='none';void value.offsetWidth;value.style.animation='countPulse .9s ease';await wait(n==='GO'?850:1000)}overlay.classList.add('hidden');countdownRunning=false;addEffect('fireworks',{palette:palettes.rainbow,duration:3600,density:'high',speed:'fast'});actionPopup('🚀','倒计时完成','直播活动正式开始','互动特效');log('张开手掌触发：3 秒倒计时')}
+function showHearts(){if(paused)return toast('互动已暂停');addEffect('hearts',{palette:palettes.heart,duration:4200,density:'high',speed:'slow',scale:'large'});actionPopup('💗','微笑已捕捉','爱心动画正在播放','表情互动')}
+function showFireworks(){if(paused)return toast('互动已暂停');addEffect('fireworks',{palette:palettes.rainbow,duration:4400,density:'high',speed:'fast'});addEffect('confetti',{palette:palettes.rainbow,duration:3600,density:'medium'});actionPopup('🎆','惊讶表情已捕捉','烟花高光时刻','表情互动')}
+function playDefaultBrand(){const layer=document.createElement('div');layer.className='custom-effect-player';layer.innerHTML='<div class="brand-default"><span>✦</span><strong>灵控</strong><small>LINGKONG AI</small></div>';$('#customEffectLayer').appendChild(layer);setTimeout(()=>layer.remove(),5000);recordMetric('effectPlays');actionPopup('✦','品牌动画已播放','可在“配置与数据”导入企业 Logo','自定义特效')}
+function playBrand(){const effect=customEffects[0];if(effect)playCustomEffect(effect.id);else playDefaultBrand()}
+function execute(action,meta={}){if(!meta.fromSignal)recordMetric('totalEvents');const value=String(action);if(value.startsWith('custom:'))return playCustomEffect(value.slice(7));if(value.startsWith('generated:')){const preset=generatedPresets.find(x=>x.id===value.slice(10));if(!preset)return toast('该 AI 生成特效已被删除，请重新绑定');return applyScene(preset.scene)}({nextProduct:switchProduct,product1:()=>showProductAt(0),product2:()=>showProductAt(1),coins:showCoins,fan:showFanAnimation,countdown:showCountdown,hearts:showHearts,fireworks:showFireworks,coupon:showCoupon,brand:playBrand,lottery:showLottery,pause:togglePause,none:()=>{}}[action]||(()=>{}))()}
 
 
 const sceneCatalog={
@@ -138,6 +119,7 @@ function renderSceneLibrary(category='festival'){const wrap=$('#sceneGrid');if(!
 function generateScene(scene){$('#agentInput').value=`打造${scene}主题直播间`;generateFromText($('#agentInput').value)}
 
 function sceneFromPrompt(text){const t=text.toLowerCase();if(/清空|清除|取消全部/.test(t))return{clear:true,label:'清空全部特效',effects:[]};
+ const explicitEffect=/爱心|心形|heart|雪|snow|烟花|firework|彩带|confetti|泡泡|气泡|bubble|星屑|spark/.test(t),explicitColor=/#(?:[0-9a-f]{6}|[0-9a-f]{3})\b|绿色|薄荷绿|荧光绿|霓虹绿|green|mint|粉色|蓝色|金色|红色|彩虹色/.test(t);if(explicitEffect&&explicitColor){const custom=parsePrompt(text);return{label:custom.label,effects:[custom],mood:'自定义配色'}}
  if(/春节|过年|中国新年|新春|年味/.test(t))return scenePackage('热闹春节直播间',[E('firecrackers',palettes.newyear,9000,'high','fast'),E('lanterns',palettes.newyear,11000,'low','slow','large'),E('redpackets',palettes.newyear,9500,'medium','normal'),E('fireworks',palettes.newyear,7000,'medium','fast'),E('sparkles',palettes.gold,10000,'medium')],{glow:true,mood:'喜庆热闹'});
  if(/跨年|倒计时|元旦/.test(t))return scenePackage('跨年倒计时派对',[E('fireworks',palettes.rainbow,8500,'high','fast'),E('confetti',palettes.gold,9000,'high','fast'),E('sparkles',palettes.gold,10000,'medium')],{glow:true,mood:'高光庆祝'});
  if(/圣诞/.test(t))return scenePackage('暖金圣诞直播间',[E('snow',palettes.snow,13000,'medium','slow'),E('gifts',palettes.newyear,10500,'low','slow','large'),E('sparkles',palettes.gold,12000,'medium'),E('confetti',palettes.newyear,7000,'low','slow')],{glow:true,mood:'温暖节日'});
@@ -160,507 +142,165 @@ function sceneFromPrompt(text){const t=text.toLowerCase();if(/清空|清除|取�
  if(/新品|登场|聚光/.test(t))return scenePackage('新品登场聚光',[E('sparkles',palettes.gold,8500,'high'),E('confetti',palettes.gold,6500,'low','slow')],{glow:true,mood:'高级聚焦'});
  if(/气氛太冷|活跃|提升.*气氛|热闹一点/.test(t))return scenePackage('互动升温方案',[E('confetti',palettes.rainbow,7500,'medium'),E('hearts',palettes.heart,8500,'medium','slow'),E('sparkles',palettes.gold,9000,'medium')],{glow:true,mood:'活跃热烈'});
  if(/高级|梦幻|氛围感/.test(t))return scenePackage('高级梦幻光境',[E('bubbles',palettes.candy,10500,'low','slow','large'),E('sparkles',palettes.gold,11000,'high','slow'),E('petals',palettes.wedding,8500,'low','slow')],{glow:true,mood:'梦幻高级'});
- const cfg=parsePrompt(text);return{label:effectName(cfg.effect),effects:[cfg],mood:'自定义'} }
-function parsePrompt(text){const t=text.toLowerCase();let effect='sparkles';if(/雪|snow/.test(t))effect='snow';else if(/爱心|心形|heart/.test(t))effect='hearts';else if(/烟花|firework/.test(t))effect='fireworks';else if(/彩带|庆祝|成交|confetti/.test(t))effect='confetti';else if(/泡泡|气泡|bubble/.test(t))effect='bubbles';else if(/星|闪|spark|梦幻/.test(t))effect='sparkles';let palette={snow:palettes.snow,hearts:palettes.heart,fireworks:palettes.rainbow,confetti:palettes.rainbow,bubbles:palettes.ice,sparkles:palettes.gold}[effect];if(/粉|糖果|甜/.test(t)&&effect!=='snow')palette=palettes.candy;else if(/蓝|海洋/.test(t))palette=palettes.ocean;else if(/冰/.test(t))palette=palettes.ice;else if(/金|奢华/.test(t)&&effect!=='snow')palette=palettes.gold;else if(/夕阳|暖色|橙|红/.test(t)&&effect!=='snow')palette=palettes.sunset;else if(/五彩|彩虹|缤纷|多彩|斑斓/.test(t)&&effect!=='snow')palette=palettes.rainbow;let duration=8000;const m=t.match(/(\d+)\s*秒/);if(m)duration=Number(m[1])*1000;if(/一直|循环|持续/.test(t)&&!m)duration=15000;const density=/爆满|超多|大量|密集|很多/.test(t)?'high':/少量|少一点|稀疏/.test(t)?'low':'medium';const speed=/缓慢|慢/.test(t)?'slow':/快速|快|爆发/.test(t)?'fast':'normal';const scale=/巨大|超大|大颗|大号/.test(t)?'large':/迷你|细小|小颗|小号/.test(t)?'small':'mixed';return{effect,palette,duration,density,speed,scale}}
-function renderEffectList(){const wrap=$('#effectList');if(!activeEffects.length){wrap.innerHTML='<div class="empty">暂未生成特效</div>';return}wrap.innerHTML=activeEffects.map(e=>`<div class="effect-item"><span>${effectName(e.type)} · ${Math.max(0,Math.round((e.end-Date.now())/1000))}秒</span><button data-remove="${e.id}">删除</button></div>`).join('');$$('[data-remove]').forEach(b=>b.onclick=()=>removeEffect(b.dataset.remove))}
+ const cfg=parsePrompt(text);return{label:cfg.label,effects:[cfg],mood:'自定义配色'} }
+function normalizeHexColor(value){const match=String(value||'').trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);if(!match)return null;const raw=match[1].length===3?match[1].split('').map(x=>x+x).join(''):match[1];return`#${raw.toLowerCase()}`}
+function mixHexColor(source,target,ratio){const a=normalizeHexColor(source),b=normalizeHexColor(target);if(!a||!b)return source;const channel=i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-ratio)+parseInt(b.slice(i,i+2),16)*ratio).toString(16).padStart(2,'0');return`#${channel(1)}${channel(3)}${channel(5)}`}
+function paletteFromHex(value){const base=normalizeHexColor(value);return base?[mixHexColor(base,'#000000',.18),base,mixHexColor(base,'#ffffff',.28),mixHexColor(base,'#ffffff',.58),'#ffffff']:null}
+function customEffectLabel(effect,colorLabel=''){const base={snow:'雪花',hearts:'爱心雨',fireworks:'烟花',confetti:'庆祝彩带',bubbles:'梦幻泡泡',sparkles:'星屑'}[effect]||effectName(effect);return colorLabel?`${colorLabel}${base}`:effectName(effect)}
+function parsePrompt(text){const t=text.toLowerCase();let effect='sparkles';if(/雪|snow/.test(t))effect='snow';else if(/爱心|心形|heart/.test(t))effect='hearts';else if(/烟花|firework/.test(t))effect='fireworks';else if(/彩带|庆祝|成交|confetti/.test(t))effect='confetti';else if(/泡泡|气泡|bubble/.test(t))effect='bubbles';else if(/星|闪|spark|梦幻/.test(t))effect='sparkles';let palette={snow:palettes.snow,hearts:palettes.heart,fireworks:palettes.rainbow,confetti:palettes.rainbow,bubbles:palettes.ice,sparkles:palettes.gold}[effect],colorLabel='';const hex=t.match(/#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/i)?.[0],hexPalette=paletteFromHex(hex);if(hexPalette){palette=hexPalette;colorLabel=hex.toUpperCase()}else if(/荧光绿|霓虹绿|neon\s*green/.test(t)){palette=palettes.neonGreen;colorLabel='荧光绿'}else if(/薄荷绿|青绿|mint\s*green|mint/.test(t)){palette=palettes.mint;colorLabel='薄荷绿'}else if(/绿|green/.test(t)){palette=palettes.green;colorLabel='绿色'}else if(/粉|糖果|甜/.test(t)&&effect!=='snow'){palette=palettes.candy;colorLabel='粉色'}else if(/蓝|海洋/.test(t)){palette=palettes.ocean;colorLabel='蓝色'}else if(/冰/.test(t)){palette=palettes.ice;colorLabel='冰蓝色'}else if(/金|奢华/.test(t)&&effect!=='snow'){palette=palettes.gold;colorLabel='金色'}else if(/夕阳|暖色|橙|红/.test(t)&&effect!=='snow'){palette=palettes.sunset;colorLabel=/红/.test(t)?'红色':'暖色'}else if(/五彩|彩虹|缤纷|多彩|斑斓/.test(t)&&effect!=='snow'){palette=palettes.rainbow;colorLabel='彩虹色'};let duration=8000;const m=t.match(/(\d+)\s*秒/);if(m)duration=Math.max(2,Math.min(15,Number(m[1])))*1000;if(/一直|循环|持续/.test(t)&&!m)duration=15000;const density=/爆满|超多|大量|密集|很多/.test(t)?'high':/少量|少一点|稀疏/.test(t)?'low':'medium';const speed=/缓慢|慢/.test(t)?'slow':/快速|快|爆发/.test(t)?'fast':'normal';const scale=/巨大|超大|大颗|大号/.test(t)?'large':/迷你|细小|小颗|小号/.test(t)?'small':'mixed',label=customEffectLabel(effect,colorLabel);return{effect,palette,duration,density,speed,scale,label,colorLabel}}
+function renderEffectList(){const wrap=$('#effectList');if(!activeEffects.length){wrap.innerHTML='<div class="empty">暂未生成特效</div>';return}wrap.innerHTML=activeEffects.map(e=>`<div class="effect-item"><span>${escapeHTML(e.label||effectName(e.type))} · ${Math.max(0,Math.round((e.end-Date.now())/1000))}秒</span><button data-remove="${e.id}">删除</button></div>`).join('');$$('[data-remove]').forEach(b=>b.onclick=()=>removeEffect(b.dataset.remove))}
 function effectName(t){return({snow:'白色雪花',hearts:'粉红爱心雨',fireworks:'烟花',confetti:'庆祝彩带',bubbles:'梦幻泡泡',sparkles:'金色星屑',firecrackers:'新年鞭炮',lanterns:'红灯笼',redpackets:'红包雨',gifts:'圣诞礼物',balloons:'彩色气球',petals:'花瓣雨',leaves:'秋日枫叶',bats:'万圣元素',coins:'金币雨',caps:'毕业元素',sale:'促销标签',tech:'科技粒子',steam:'美食蒸汽',music:'音乐音符',rainbows:'彩虹',lightning:'电竞闪电',food:'场景点缀',rings:'婚礼戒指'})[t]||'场景特效'}
-function addEffect(type,opts={}){if(activeEffects.length>=6)removeEffect(activeEffects[0].id);const id=crypto.randomUUID?crypto.randomUUID():Date.now()+Math.random(),duration=opts.duration||8000;activeEffects.push({id,type,end:Date.now()+duration});spawn(type,{...opts,duration,effectId:id});renderEffectList();log(`灵控 AI 生成：${effectName(type)}`);setTimeout(()=>removeEffect(id),duration+120)}
+function addEffect(type,opts={}){if(activeEffects.length>=6)removeEffect(activeEffects[0].id);const id=crypto.randomUUID?crypto.randomUUID():Date.now()+Math.random(),duration=opts.duration||8000,label=opts.label||effectName(type);activeEffects.push({id,type,label,end:Date.now()+duration});spawn(type,{...opts,duration,effectId:id});renderEffectList();recordMetric('effectPlays');log(`特效播放：${label}`);setTimeout(()=>removeEffect(id),duration+120)}
 function applyScene(scene){showSceneSummary(scene);if(scene.clear){clearEffects();showAIInsight('画面已清理，直播间恢复简洁状态');return}scene.effects.forEach((e,i)=>setTimeout(()=>addEffect(e.effect,e),i*120));if(scene.glow){$('#ambientGlow').classList.add('on');setTimeout(()=>$('#ambientGlow').classList.remove('on'),7000)}toast(`已生成：${scene.label}`);showAIInsight(`已完成“${scene.label}”场景组合`);actionPopup('✦','灵控 AI 已完成',scene.label,'场景已生成')}
 function removeEffect(id){activeEffects=activeEffects.filter(e=>String(e.id)!==String(id));particles=particles.filter(p=>String(p.effectId)!==String(id));renderEffectList()}
 function clearEffects(){particles=[];activeEffects=[];renderEffectList();$('#ambientGlow').classList.remove('on');toast('已清空全部特效');log('清空全部直播特效')}
 function savePrompt(text){promptHistory.unshift({text,time:new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})});promptHistory=promptHistory.slice(0,8);localStorage.setItem('lingkongPromptHistory',JSON.stringify(promptHistory));renderHistory()}
-function renderHistory(){const wrap=$('#promptHistory');if(!promptHistory.length){wrap.innerHTML='<div class="empty">还没有生成记录</div>';return}wrap.innerHTML=promptHistory.map((h,i)=>`<div class="history-item" data-history="${i}"><span>${h.text}</span><time>${h.time}</time></div>`).join('');$$('[data-history]').forEach(el=>el.onclick=()=>{$('#agentInput').value=promptHistory[Number(el.dataset.history)].text;$('#generateBtn').click()})}
+function renderHistory(){const wrap=$('#promptHistory');if(!promptHistory.length){wrap.innerHTML='<div class="empty">还没有生成记录</div>';return}wrap.innerHTML=promptHistory.map((h,i)=>`<div class="history-item" data-history="${i}"><span>${escapeHTML(h.text)}</span><time>${escapeHTML(h.time)}</time></div>`).join('');$$('[data-history]').forEach(el=>el.onclick=()=>{$('#agentInput').value=promptHistory[Number(el.dataset.history)].text;$('#generateBtn').click()})}
 async function runThinking(){const panel=$('#thinkingPanel');panel.classList.remove('hidden');const steps=$$('.thinking-step');steps.forEach(s=>s.className='thinking-step');for(let i=0;i<steps.length;i++){steps[i].classList.add('active');await wait(420);steps[i].classList.remove('active');steps[i].classList.add('done')}await wait(260);panel.classList.add('hidden')}
-async function generateFromText(text){const btn=$('#generateBtn');btn.disabled=true;btn.textContent='灵控 AI 正在设计…';await runThinking();const scene=sceneFromPrompt(text);applyScene(scene);savePrompt(text);log(`Agent 指令：${text}`);btn.disabled=false;btn.textContent='生成完整场景方案'}
+function removeMissingGeneratedBindings(){const valid=new Set(generatedPresets.map(p=>`generated:${p.id}`));let changed=false;Object.keys(bindings).forEach(id=>{if(String(bindings[id]).startsWith('generated:')&&!valid.has(bindings[id])){bindings[id]='none';changed=true}});if(changed)saveJSON('lingkongBindings',bindings);return changed}
+function saveGeneratedPreset(text,scene,engine='smart'){if(scene.clear)return;generatedPresets.unshift({id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),name:scene.label,prompt:text,scene,engine,createdAt:Date.now()});generatedPresets=generatedPresets.slice(0,10);removeMissingGeneratedBindings();saveJSON('lingkongGeneratedPresets',generatedPresets);renderGeneratedPresets();renderBindings();renderGestures();toast(`已生成：${scene.label}，可在“配置与数据”中绑定动作`)}
+function renderGeneratedPresets(){const wrap=$('#generatedPresetList');if(!generatedPresets.length){wrap.innerHTML='<div class="empty">生成后会保存在这里，并可在配置中绑定动作</div>';return}wrap.innerHTML=generatedPresets.slice(0,5).map(p=>`<div class="preset-item"><div><b>${escapeHTML(p.name)}</b><small>${p.engine==='local-ai'?'Qwen 本地模型':'即时智能编排'} · 可绑定动作 · ${escapeHTML(p.prompt)}</small></div><div class="preset-actions"><button data-play-preset="${p.id}">播放</button><button data-delete-preset="${p.id}">删除</button></div></div>`).join('');$$('[data-play-preset]').forEach(b=>b.onclick=()=>{const p=generatedPresets.find(x=>x.id===b.dataset.playPreset);if(p)applyScene(p.scene)});$$('[data-delete-preset]').forEach(b=>b.onclick=()=>{const id=b.dataset.deletePreset;generatedPresets=generatedPresets.filter(x=>x.id!==id);removeMissingGeneratedBindings();saveJSON('lingkongGeneratedPresets',generatedPresets);renderGeneratedPresets();renderBindings();renderGestures();toast('AI 生成特效已删除，相关动作绑定已关闭')})}
+function paletteLabel(key){return({green:'绿色',mint:'薄荷绿',neon:'荧光绿',neonGreen:'荧光绿',neongreen:'荧光绿',rainbow:'彩虹色',gold:'金色',heart:'粉红',ocean:'蓝色',candy:'粉色',ice:'冰蓝色',snow:'白色',newyear:'红金色',tech:'科技蓝',sunset:'暖色'})[key]||''}
+function validateGeneratedScene(raw,prompt){const allowed=new Set(['snow','hearts','fireworks','confetti','bubbles','sparkles','firecrackers','lanterns','redpackets','gifts','balloons','petals','leaves','bats','coins','caps','sale','tech','steam','music','rainbows','lightning','food','rings']),paletteMap={rainbow:palettes.rainbow,gold:palettes.gold,heart:palettes.heart,ocean:palettes.ocean,candy:palettes.candy,ice:palettes.ice,snow:palettes.snow,newyear:palettes.newyear,tech:palettes.tech,sunset:palettes.sunset,green:palettes.green,mint:palettes.mint,neon:palettes.neonGreen,neonGreen:palettes.neonGreen,neongreen:palettes.neonGreen};if(!raw||!Array.isArray(raw.effects))throw new Error('模型未返回有效特效列表');const effects=raw.effects.slice(0,5).filter(x=>allowed.has(x.effect)).map(x=>{const customColors=Array.isArray(x.palette)?x.palette.map(normalizeHexColor).filter(Boolean).slice(0,8):[],key=String(x.palette||''),palette=customColors.length?(customColors.length===1?paletteFromHex(customColors[0]):customColors):paletteMap[key]||palettes.rainbow,colorLabel=customColors.length?customColors[0].toUpperCase():paletteLabel(key);return{effect:x.effect,palette,duration:Math.max(2000,Math.min(15000,Number(x.duration)||8000)),density:['low','medium','high'].includes(x.density)?x.density:'medium',speed:['slow','normal','fast'].includes(x.speed)?x.speed:'normal',scale:['small','mixed','large'].includes(x.scale)?x.scale:'mixed',colorLabel,label:customEffectLabel(x.effect,colorLabel)}});if(!effects.length)throw new Error('模型返回的特效类型不可用');return{label:String(raw.label||effects[0].label||`AI 自定义：${prompt.slice(0,12)}`).slice(0,30),effects,mood:String(raw.mood||'生成式自定义').slice(0,20),glow:Boolean(raw.glow)}}
+async function loadLocalGenerator(){if(localGenerator)return localGenerator;if(localGeneratorLoading)throw new Error('模型正在加载，请稍后再试');if(!navigator.gpu)throw new Error('当前浏览器未启用 WebGPU，请改用即时智能编排');localGeneratorLoading=true;$('#aiEngineBadge').textContent='模型下载中';try{const {pipeline}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/+esm');localGenerator=await pipeline('text-generation','onnx-community/Qwen2.5-0.5B-Instruct',{device:'webgpu',dtype:'q4',progress_callback:p=>{if(p.status==='progress'&&Number.isFinite(p.progress))$('#generatorNote span').textContent=`本地模型下载 ${Math.round(p.progress)}%`}});$('#aiEngineBadge').textContent='Qwen 已就绪';return localGenerator}finally{localGeneratorLoading=false}}
+async function sceneFromLocalModel(text){const generator=await loadLocalGenerator();$('#generatorNote span').textContent='本地模型正在生成受限特效 JSON…';const system='你是直播视觉特效导演。只输出一个JSON对象，不要Markdown。字段：label字符串，mood字符串，glow布尔，effects数组（1到5项）。每项字段 effect只能从 snow,hearts,fireworks,confetti,bubbles,sparkles,firecrackers,lanterns,redpackets,gifts,balloons,petals,leaves,bats,coins,caps,sale,tech,steam,music,rainbows,lightning,food,rings 中选择；palette可以是 rainbow,gold,heart,ocean,candy,ice,snow,newyear,tech,sunset,green,mint,neon，也可以是1到8个十六进制颜色组成的数组，例如 ["#00ff66","#8affb2"]；duration为2000到15000毫秒；density为low/medium/high；speed为slow/normal/fast；scale为small/mixed/large。用户要求绿色时优先使用green，薄荷绿使用mint，荧光绿使用neon。';const result=await generator([{role:'system',content:system},{role:'user',content:text}],{max_new_tokens:220,do_sample:false});const generated=result?.[0]?.generated_text;const content=Array.isArray(generated)?generated[generated.length-1]?.content:generated;const match=String(content||'').match(/\{[\s\S]*\}/);if(!match)throw new Error('本地模型未生成有效 JSON');return validateGeneratedScene(JSON.parse(match[0]),text)}
+async function generateFromText(text){const btn=$('#generateBtn'),mode=$('#generatorMode')?.value||'smart';btn.disabled=true;btn.textContent=mode==='local-ai'?'本地模型生成中…':'灵控 AI 正在设计…';try{let scene;if(mode==='local-ai')scene=await sceneFromLocalModel(text);else{await runThinking();scene=sceneFromPrompt(text)}applyScene(scene);savePrompt(text);saveGeneratedPreset(text,scene,mode);log(`${mode==='local-ai'?'Qwen 本地模型':'智能编排'}指令：${text}`)}catch(e){console.error(e);toast(`${e.message}，已回退即时编排`);const scene=sceneFromPrompt(text);applyScene(scene);savePrompt(text);saveGeneratedPreset(text,scene,'smart')}finally{btn.disabled=false;btn.textContent='生成并加入自定义特效';if(mode==='smart')$('#aiEngineBadge').textContent='本地编排';updateGeneratorNote()}}
 
-function resizeCanvas(){const r=canvas.getBoundingClientRect(),dpr=Math.min(window.devicePixelRatio||1,1.5);if(!r.width||!r.height)return;canvas.width=Math.round(r.width*dpr);canvas.height=Math.round(r.height*dpr);ctx.setTransform(dpr,0,0,dpr,0,0)}
+function resizeCanvas(){const r=canvas.getBoundingClientRect(),dpr=Math.min(window.devicePixelRatio||1,1.5);canvas.width=Math.round(r.width*dpr);canvas.height=Math.round(r.height*dpr);ctx.setTransform(dpr,0,0,dpr,0,0)}
 function rand(a,b){return Math.random()*(b-a)+a}function pick(arr){return arr[Math.floor(Math.random()*arr.length)]}function wait(ms){return new Promise(r=>setTimeout(r,ms))}function sizeRange(scale,n){if(scale==='large')return[n[0]*1.5,n[1]*2.2];if(scale==='small')return[n[0]*.45,n[1]*.75];return[n[0]*.6,n[1]*1.8]}
-function spawn(type,opts){const w=canvas.clientWidth,h=canvas.clientHeight;let amount=opts.density==='high'?115:opts.density==='low'?35:68;if(emojiTypes[type])amount=opts.density==='high'?48:opts.density==='low'?14:28;const speed=opts.speed==='fast'?1.8:opts.speed==='slow'?.52:1,palette=opts.palette||palettes.rainbow,effectId=opts.effectId;for(let i=0;i<amount;i++){const sr=sizeRange(opts.scale||'mixed',[5,15]);const base={effectId,type,x:rand(0,w),y:rand(-h*.5,h),vx:rand(-.55,.55)*speed,vy:rand(.5,1.9)*speed,size:rand(...sr),life:rand(90,210),color:pick(palette),rot:rand(0,6.2),spin:rand(-.08,.08),shape:Math.floor(rand(0,4))};if(type==='hearts'){const r=sizeRange(opts.scale||'mixed',[11,24]);Object.assign(base,{y:rand(-h*.35,h*.35),vy:rand(.7,2)*speed,size:rand(...r),vx:rand(-.8,.8),life:rand(100,190)})}if(type==='bubbles'){const r=sizeRange(opts.scale||'mixed',[8,28]);Object.assign(base,{y:rand(h*.68,h+50),vy:-rand(.45,1.55)*speed,size:rand(...r),vx:rand(-.6,.6),life:rand(110,230)})}if(type==='sparkles'){const r=sizeRange(opts.scale||'mixed',[3,11]);Object.assign(base,{x:rand(0,w),y:rand(0,h),vx:rand(-.15,.15),vy:rand(-.15,.15),life:rand(35,100),size:rand(...r)})}if(type==='fireworks'){const centers=[[w*.25,h*.35],[w*.5,h*.28],[w*.72,h*.42]],center=pick(centers),angle=rand(0,Math.PI*2),power=rand(1.3,4.2)*speed;Object.assign(base,{x:center[0]+rand(-28,28),y:center[1]+rand(-28,28),vx:Math.cos(angle)*power,vy:Math.sin(angle)*power,life:rand(45,100),size:rand(2,7)})}if(type==='confetti'){const r=sizeRange(opts.scale||'mixed',[5,13]);Object.assign(base,{y:rand(-140,0),vx:rand(-1.4,1.4),vy:rand(1.1,3.4)*speed,size:rand(...r),life:rand(120,240)})}if(emojiTypes[type]){const r=sizeRange(opts.scale||'mixed',[15,30]);Object.assign(base,{y:type==='balloons'||type==='steam'?rand(h*.7,h+60):rand(-h*.3,h*.35),vx:rand(-.8,.8)*speed,vy:(type==='balloons'||type==='steam'?-rand(.5,1.5):rand(.55,1.65))*speed,size:rand(...r),life:rand(120,240),emoji:pick(emojiTypes[type])})}particles.push(base)}if(particles.length>700)particles.splice(0,particles.length-700);if(!animId)animate()}
-function animate(){const w=canvas.clientWidth,h=canvas.clientHeight;ctx.clearRect(0,0,w,h);particles=particles.filter(p=>p.life>0&&p.y<h+90&&p.x>-100&&p.x<w+100);for(const p of particles){p.x+=p.vx;p.y+=p.vy;p.life--;p.rot+=p.spin;ctx.save();ctx.globalAlpha=Math.min(1,p.life/28);ctx.translate(p.x,p.y);ctx.rotate(p.rot);ctx.fillStyle=p.color;ctx.shadowColor=p.color;ctx.shadowBlur=p.type==='sparkles'||p.type==='fireworks'?10:2;if(emojiTypes[p.type]){ctx.font=`${p.size}px -apple-system, BlinkMacSystemFont, sans-serif`;ctx.textAlign='center';ctx.fillText(p.emoji||pick(emojiTypes[p.type]),0,0)}else if(p.type==='snow'){ctx.font=`${p.size}px serif`;ctx.fillText(p.shape%2?'❄':'✦',0,0)}else if(p.type==='hearts'){ctx.font=`${p.size}px serif`;ctx.fillText(['❤','♥','💗','♡'][p.shape],0,0)}else if(p.type==='bubbles'){ctx.strokeStyle=p.color;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(0,0,p.size,0,Math.PI*2);ctx.stroke();ctx.globalAlpha*=.22;ctx.fill()}else if(p.type==='sparkles'){ctx.font=`${p.size+6}px serif`;ctx.fillText(['✦','✧','★','⋆'][p.shape],0,0)}else if(p.type==='confetti'){if(p.shape%2)ctx.fillRect(-p.size/2,-p.size/2,p.size,p.size*.45);else{ctx.beginPath();ctx.arc(0,0,p.size*.45,0,Math.PI*2);ctx.fill()}}else{ctx.beginPath();ctx.arc(0,0,p.size,0,Math.PI*2);ctx.fill()}ctx.restore()}const now=performance.now();if(now-lastEffectListRender>500){lastEffectListRender=now;renderEffectList()}if(particles.length)animId=requestAnimationFrame(animate);else{animId=null;ctx.clearRect(0,0,w,h)}}
+function spawn(type,opts){const w=canvas.clientWidth,h=canvas.clientHeight;let amount=opts.density==='high'?90:opts.density==='low'?30:58;if(emojiTypes[type])amount=opts.density==='high'?40:opts.density==='low'?12:24;amount=Math.max(0,Math.min(amount,MAX_PARTICLES-particles.length));const speed=opts.speed==='fast'?1.8:opts.speed==='slow'?.52:1,palette=opts.palette||palettes.rainbow,effectId=opts.effectId;for(let i=0;i<amount;i++){const sr=sizeRange(opts.scale||'mixed',[5,15]);const base={effectId,type,x:rand(0,w),y:rand(-h*.5,h),vx:rand(-.55,.55)*speed,vy:rand(.5,1.9)*speed,size:rand(...sr),life:rand(90,210),color:pick(palette),rot:rand(0,6.2),spin:rand(-.08,.08),shape:Math.floor(rand(0,4))};if(type==='hearts'){const r=sizeRange(opts.scale||'mixed',[11,24]);Object.assign(base,{y:rand(-h*.35,h*.35),vy:rand(.7,2)*speed,size:rand(...r),vx:rand(-.8,.8),life:rand(100,190)})}if(type==='bubbles'){const r=sizeRange(opts.scale||'mixed',[8,28]);Object.assign(base,{y:rand(h*.68,h+50),vy:-rand(.45,1.55)*speed,size:rand(...r),vx:rand(-.6,.6),life:rand(110,230)})}if(type==='sparkles'){const r=sizeRange(opts.scale||'mixed',[3,11]);Object.assign(base,{x:rand(0,w),y:rand(0,h),vx:rand(-.15,.15),vy:rand(-.15,.15),life:rand(35,100),size:rand(...r)})}if(type==='fireworks'){const centers=[[w*.25,h*.35],[w*.5,h*.28],[w*.72,h*.42]],center=pick(centers),angle=rand(0,Math.PI*2),power=rand(1.3,4.2)*speed;Object.assign(base,{x:center[0]+rand(-28,28),y:center[1]+rand(-28,28),vx:Math.cos(angle)*power,vy:Math.sin(angle)*power,life:rand(45,100),size:rand(2,7)})}if(type==='confetti'){const r=sizeRange(opts.scale||'mixed',[5,13]);Object.assign(base,{y:rand(-140,0),vx:rand(-1.4,1.4),vy:rand(1.1,3.4)*speed,size:rand(...r),life:rand(120,240)})}if(emojiTypes[type]){const r=sizeRange(opts.scale||'mixed',[15,30]);Object.assign(base,{y:type==='balloons'||type==='steam'?rand(h*.7,h+60):rand(-h*.3,h*.35),vx:rand(-.8,.8)*speed,vy:(type==='balloons'||type==='steam'?-rand(.5,1.5):rand(.55,1.65))*speed,size:rand(...r),life:rand(120,240),emoji:pick(emojiTypes[type])})}particles.push(base)}if(!animId){lastAnimationTime=performance.now();animId=requestAnimationFrame(animate)}}
+function animate(now){const w=canvas.clientWidth,h=canvas.clientHeight,delta=Math.min(2,Math.max(.5,(now-lastAnimationTime)/16.667||1));lastAnimationTime=now;ctx.clearRect(0,0,w,h);particles=particles.filter(p=>p.life>0&&p.y<h+90&&p.x>-100&&p.x<w+100);for(const p of particles){p.x+=p.vx*delta;p.y+=p.vy*delta;p.life-=delta;p.rot+=p.spin*delta;ctx.save();ctx.globalAlpha=Math.min(1,p.life/28);ctx.translate(p.x,p.y);ctx.rotate(p.rot);ctx.fillStyle=p.color;ctx.shadowColor=p.color;ctx.shadowBlur=p.type==='sparkles'||p.type==='fireworks'?8:0;if(emojiTypes[p.type]){ctx.font=`${p.size}px -apple-system, BlinkMacSystemFont, sans-serif`;ctx.textAlign='center';ctx.fillText(p.emoji||pick(emojiTypes[p.type]),0,0)}else if(p.type==='snow'){ctx.font=`${p.size}px serif`;ctx.fillText(p.shape%2?'❄':'✦',0,0)}else if(p.type==='hearts'){ctx.font=`${p.size}px serif`;ctx.fillText(['❤','♥','💗','♡'][p.shape],0,0)}else if(p.type==='bubbles'){ctx.strokeStyle=p.color;ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(0,0,p.size,0,Math.PI*2);ctx.stroke();ctx.globalAlpha*=.22;ctx.fill()}else if(p.type==='sparkles'){ctx.font=`${p.size+6}px serif`;ctx.fillText(['✦','✧','★','⋆'][p.shape],0,0)}else if(p.type==='confetti'){if(p.shape%2)ctx.fillRect(-p.size/2,-p.size/2,p.size,p.size*.45);else{ctx.beginPath();ctx.arc(0,0,p.size*.45,0,Math.PI*2);ctx.fill()}}else{ctx.beginPath();ctx.arc(0,0,p.size,0,Math.PI*2);ctx.fill()}ctx.restore()}if(now-effectListRenderAt>1000){effectListRenderAt=now;renderEffectList()}if(particles.length)animId=requestAnimationFrame(animate);else{animId=null;lastAnimationTime=0;ctx.clearRect(0,0,w,h)}}
 
-async function loadLegacyHandsEngine(){
-  setRecognitionHealth('正在连接轻量手部追踪引擎…','loading');
-  $('#statusPill').textContent='正在连接手势引擎';
-  await withTimeout(loadClassicScript(HANDS_SCRIPT_URL,'Hands'),12000,'手部追踪脚本加载');
-  if(typeof window.Hands!=='function')throw new Error('Hands 构造器未加载');
+function openStudio(){$('#studioScrim').classList.remove('hidden');$('#studioDrawer').classList.add('open');$('#studioDrawer').setAttribute('aria-hidden','false');renderStats();renderBindings();renderProductEditor();renderCustomEffects();renderCapabilities()}
+function closeStudio(){$('#studioDrawer').classList.remove('open');$('#studioDrawer').setAttribute('aria-hidden','true');setTimeout(()=>$('#studioScrim').classList.add('hidden'),300)}
+function renderStats(){const grid=$('#statsGrid');if(!grid)return;const cards=[['gestureTriggers','手势触发'],['expressionTriggers','表情触发'],['productShows','商品展示'],['effectPlays','特效播放']];grid.innerHTML=cards.map(([key,label])=>`<div class="stat-card"><span>${stats[key]||0}</span><small>${label}</small></div>`).join('');const ranking=Object.entries(stats.bySignal||{}).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([id,count])=>`${[...gestures,...expressions].find(x=>x.id===id)?.name||id} ${count}次`).join(' · ');$('#statsRanking').textContent=ranking||'暂无数据'}
+function renderBindings(){const wrap=$('#bindingGrid');if(!wrap)return;const options=[...actionOptions,...generatedPresets.map(x=>({id:`generated:${x.id}`,name:`AI生成：${x.name}`})),...customEffects.map(x=>({id:`custom:${x.id}`,name:`自定义导入：${x.name}`}))];wrap.innerHTML=[...gestures,...expressions].map(s=>`<label class="binding-row"><span class="binding-signal"><i>${s.icon}</i>${s.name}</span><select data-binding="${s.id}">${options.map(a=>`<option value="${escapeHTML(a.id)}" ${bindings[s.id]===a.id?'selected':''}>${escapeHTML(a.name)}</option>`).join('')}</select></label>`).join('');$$('[data-binding]').forEach(select=>select.onchange=()=>{bindings[select.dataset.binding]=select.value;saveJSON('lingkongBindings',bindings);$('#bindingSaveState').textContent='已保存';renderGestures();setTimeout(()=>$('#bindingSaveState').textContent='自动保存',1200)})}
+function renderProductEditor(){const wrap=$('#productEditor');if(!wrap)return;wrap.innerHTML=products.map((p,i)=>`<div class="product-edit-card" data-product-row="${i}"><input class="product-edit-icon" data-field="icon" value="${escapeHTML(p.icon||'📦')}" title="图标"><input class="product-edit-name" data-field="name" value="${escapeHTML(p.name)}" placeholder="商品名称"><input data-field="price" value="${escapeHTML(p.price)}" placeholder="价格"><input class="product-edit-desc" data-field="desc" value="${escapeHTML(p.desc)}" placeholder="商品描述"><input data-field="old" value="${escapeHTML(p.old||'')}" placeholder="原价"><button class="remove-product" data-remove-product="${i}" title="删除">×</button></div>`).join('');$$('[data-remove-product]').forEach(b=>b.onclick=()=>{if(products.length<=1)return toast('至少保留一个商品');products.splice(Number(b.dataset.removeProduct),1);productIndex=Math.min(productIndex,products.length-1);renderProductEditor()})}
+function saveProductsFromEditor(){const edited=[...$$('[data-product-row]')].map(row=>{const get=f=>row.querySelector(`[data-field="${f}"]`)?.value.trim()||'';return{icon:get('icon')||'📦',name:get('name')||'未命名商品',desc:get('desc')||'暂无描述',price:get('price')||'¥0',old:get('old'),tag:'自定义商品'}});if(!edited.length)return toast('至少保留一个商品');products=edited;productIndex=Math.min(productIndex,products.length-1);saveJSON('lingkongProducts',products);syncProductCard();renderProductEditor();toast('商品信息已保存');log(`商品库已更新，共 ${products.length} 件`)}
+function renderCapabilities(){const wrap=$('#aiCapability');if(!wrap)return;const items=[['摄像头 API',Boolean(navigator.mediaDevices?.getUserMedia)],['WebGPU',Boolean(navigator.gpu)],['Lottie',Boolean(window.lottie)],['本地缓存',Boolean(window.localStorage)]];wrap.innerHTML=items.map(([name,ok])=>`<span class="${ok?'ok':'warn'}">${ok?'✓':'!'} ${name}</span>`).join('')}
+function updateGeneratorNote(){const local=$('#generatorMode')?.value==='local-ai';$('#generatorNote span').textContent=local?(navigator.gpu?'首次下载约数百 MB，之后使用浏览器缓存':'当前浏览器无 WebGPU，将自动回退即时编排'):'零配置，本地规则与特效 DSL';$('#aiEngineBadge').textContent=local?(localGenerator?'Qwen 已就绪':'本地模型'):'本地编排'}
+function renderCustomEffects(){const wrap=$('#customEffectList');if(!wrap)return;if(!customEffects.length){wrap.innerHTML='<div class="empty">尚未导入品牌素材</div>';return}wrap.innerHTML=customEffects.map(x=>`<div class="custom-effect-item"><div><b>${escapeHTML(x.name)}</b><small>${x.kind==='lottie'?'Lottie JSON':'品牌图片'} · 本地素材</small></div><div class="custom-actions"><button data-play-custom="${x.id}">播放</button><button data-delete-custom="${x.id}">删除</button></div></div>`).join('');$$('[data-play-custom]').forEach(b=>b.onclick=()=>playCustomEffect(b.dataset.playCustom));$$('[data-delete-custom]').forEach(b=>b.onclick=()=>{customEffects=customEffects.filter(x=>x.id!==b.dataset.deleteCustom);saveJSON('lingkongCustomEffects',customEffects);renderCustomEffects();renderBindings()})}
+function readFile(file,mode='dataURL'){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;mode==='text'?reader.readAsText(file):reader.readAsDataURL(file)})}
+async function importCustomEffect(file){if(!file)return;if(file.size>1.8*1024*1024)return toast('素材需小于 1.8 MB，以免超过浏览器本地缓存');const customName=$('#customEffectName').value.trim()||file.name.replace(/\.[^.]+$/,'');try{let entry;if(file.name.toLowerCase().endsWith('.json')){const parsed=JSON.parse(await readFile(file,'text'));if(!parsed?.layers||!parsed?.fr||parsed.op==null)throw new Error('不是有效的 Lottie JSON');entry={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),name:customName,kind:'lottie',data:parsed}}else if(file.type.startsWith('image/'))entry={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),name:customName,kind:'image',data:await readFile(file)};else throw new Error('仅支持 Lottie JSON 或图片');customEffects.unshift(entry);customEffects=customEffects.slice(0,8);if(!saveJSON('lingkongCustomEffects',customEffects))toast('素材已载入本次会话，但文件过大无法持久保存');else toast(`已导入：${customName}`);$('#customEffectName').value='';$('#customEffectInput').value='';renderCustomEffects();renderBindings();log(`导入自定义特效：${customName}`)}catch(e){console.error(e);toast(`导入失败：${e.message}`)}}
+function playCustomEffect(id){const effect=customEffects.find(x=>x.id===id);if(!effect)return toast('未找到自定义特效');const playerId=crypto.randomUUID?crypto.randomUUID():String(Date.now()),layer=document.createElement('div');layer.className='custom-effect-player';$('#customEffectLayer').appendChild(layer);let animation=null,duration=customEffectPlaybackTime(effect)-250;try{if(effect.kind==='image'){const img=document.createElement('img');img.className='brand-asset';img.src=effect.data;img.alt=effect.name;layer.appendChild(img)}else{if(!window.lottie)throw new Error('Lottie 播放器未加载');animation=window.lottie.loadAnimation({container:layer,renderer:'canvas',loop:false,autoplay:true,animationData:JSON.parse(JSON.stringify(effect.data)),rendererSettings:{preserveAspectRatio:'xMidYMid meet',clearCanvas:true}})}customPlayers.set(playerId,{layer,animation});recordMetric('effectPlays');actionPopup('🏷️',effect.name,'企业自定义特效正在播放','品牌动画');log(`播放自定义特效：${effect.name}`);setTimeout(()=>{animation?.destroy();layer.remove();customPlayers.delete(playerId)},duration)}catch(e){layer.remove();toast(`播放失败：${e.message}`)}}
 
-  const instance=new window.Hands({
-    locateFile:file=>`${HANDS_ASSET_ROOT}/${file}`
-  });
-  instance.setOptions({
-    maxNumHands:2,
-    modelComplexity:1,
-    selfieMode:false,
-    minDetectionConfidence:.45,
-    minTrackingConfidence:.4
-  });
-  instance.onResults(results=>{
-    legacyFrameBusy=false;
-    if(!stream)return;
-    if(!legacyFirstResult){
-      legacyFirstResult=true;
-      $('#statusPill').textContent='实时识别中 · 关键点';
-      setRecognitionHealth('手势引擎已就绪，请做动作','ready');
-      log('轻量手部关键点引擎已返回首帧结果');
-    }
-    processRecognition({
-      landmarks:results?.multiHandLandmarks||[],
-      gestures:[]
-    },performance.now());
-  });
+function setModelState(kind,state,text){const dot=$(`#${kind}ModelDot`),label=$(`#${kind}ModelStatus`);dot.className=`model-dot ${state}`;label.textContent=text}
+async function loadRecognizer(){if((recognizer||faceLandmarker)&&!modelLoading)return recognizer||faceLandmarker;if(modelLoading)return null;modelLoading=true;$('#statusPill').textContent='正在加载 AI 模型';setModelState('hand','loading','加载中');setModelState('face','loading','加载中');try{visionFileset=visionFileset||await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm');try{recognizer=await GestureRecognizer.createFromOptions(visionFileset,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task',delegate:'GPU'},runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:.55,minHandPresenceConfidence:.55,minTrackingConfidence:.5});setModelState('hand','ready','已就绪');log('MediaPipe 手势模型加载成功')}catch(e){console.error('hand model',e);setModelState('hand','error','加载失败')}try{faceLandmarker=await FaceLandmarker.createFromOptions(visionFileset,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',delegate:'GPU'},runningMode:'VIDEO',numFaces:1,outputFaceBlendshapes:true,outputFacialTransformationMatrixes:false,minFaceDetectionConfidence:.5,minFacePresenceConfidence:.5,minTrackingConfidence:.5});setModelState('face','ready','已就绪');log('MediaPipe 表情模型加载成功')}catch(e){console.error('face model',e);setModelState('face','error','加载失败')}if(!recognizer&&!faceLandmarker)throw new Error('模型均加载失败');$('#statusPill').textContent=recognizer&&faceLandmarker?'手势 + 表情识别中':'部分模型可用';toast(recognizer&&faceLandmarker?'手势与表情识别已就绪':'部分识别模型加载失败，演示仍可使用');return recognizer||faceLandmarker}catch(e){console.error(e);$('#statusPill').textContent='模型加载失败';toast('AI 模型加载失败，请检查网络后刷新');return null}finally{modelLoading=false}}
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}function isFingerHeart(lm){if(!lm?.length)return false;const pinch=dist(lm[4],lm[8]),palm=dist(lm[0],lm[9]),folded=lm[12].y>lm[10].y&&lm[16].y>lm[14].y&&lm[20].y>lm[18].y;return pinch<palm*.42&&folded}
+function isLandmarkOpenPalm(lm){if(!lm?.length)return false;const wrist=lm[0],distance=i=>Math.hypot(lm[i].x-wrist.x,lm[i].y-wrist.y);return [[8,6],[12,10],[16,14],[20,18]].filter(([tip,pip])=>distance(tip)>distance(pip)*1.14).length>=4}
+function isLandmarkClosedFist(lm){if(!lm?.length)return false;const wrist=lm[0],distance=i=>Math.hypot(lm[i].x-wrist.x,lm[i].y-wrist.y),palm=Math.max(.001,dist(wrist,lm[9])),curled=[[8,6],[12,10],[16,14],[20,18]].filter(([tip,pip])=>distance(tip)<distance(pip)*1.1).length,thumbFolded=dist(lm[4],lm[9])/palm<1.45;return curled===4&&thumbFolded&&palm>.035}
+function handDebugMetrics(lm){if(!lm?.length)return{curled:0,extended:0,pinchRatio:Infinity};const wrist=lm[0],distance=i=>dist(lm[i],wrist),pairs=[[8,6],[12,10],[16,14],[20,18]],palm=Math.max(.001,dist(lm[0],lm[9]));return{curled:pairs.filter(([tip,pip])=>distance(tip)<distance(pip)*1.1).length,extended:pairs.filter(([tip,pip])=>distance(tip)>distance(pip)*1.14).length,pinchRatio:dist(lm[4],lm[8])/palm}}
+function resizeDebugCanvas(){if(!debugMode)return;const rect=debugCanvas.getBoundingClientRect(),ratio=devicePixelRatio||1;if(!rect.width||!rect.height)return;const width=Math.round(rect.width*ratio),height=Math.round(rect.height*ratio);if(debugCanvas.width!==width||debugCanvas.height!==height){debugCanvas.width=width;debugCanvas.height=height}debugCtx.setTransform(ratio,0,0,ratio,0,0)}
+function clearDebugCanvas(){const ratio=devicePixelRatio||1;debugCtx.save();debugCtx.setTransform(1,0,0,1,0,0);debugCtx.clearRect(0,0,debugCanvas.width,debugCanvas.height);debugCtx.restore();debugCtx.setTransform(ratio,0,0,ratio,0,0)}
+function setDebugReason(text,state='warn'){const box=$('#debugReason');box.className=`debug-reason ${state}`;box.querySelector('p').textContent=text}
+function drawHandDebug(lm,label,score){if(!debugMode||!lm?.length)return;resizeDebugCanvas();clearDebugCanvas();const video=$('#video'),width=debugCanvas.clientWidth,height=debugCanvas.clientHeight,videoWidth=video.videoWidth||width,videoHeight=video.videoHeight||height,scale=Math.max(width/videoWidth,height/videoHeight),drawWidth=videoWidth*scale,drawHeight=videoHeight*scale,offsetX=(width-drawWidth)/2,offsetY=(height-drawHeight)/2,map=p=>({x:offsetX+(1-p.x)*drawWidth,y:offsetY+p.y*drawHeight}),points=lm.map(map);debugCtx.lineCap='round';debugCtx.lineJoin='round';debugCtx.strokeStyle='rgba(80,235,135,.9)';debugCtx.lineWidth=2.2;debugCtx.shadowColor='rgba(48,209,88,.45)';debugCtx.shadowBlur=7;for(const [a,b] of handConnections){debugCtx.beginPath();debugCtx.moveTo(points[a].x,points[a].y);debugCtx.lineTo(points[b].x,points[b].y);debugCtx.stroke()}debugCtx.shadowBlur=0;const tips=new Set([4,8,12,16,20]);points.forEach((p,i)=>{debugCtx.beginPath();debugCtx.arc(p.x,p.y,i===0?5:tips.has(i)?4.5:3.2,0,Math.PI*2);debugCtx.fillStyle=i===0?'#0a84ff':tips.has(i)?'#ff9f0a':'#64d2ff';debugCtx.fill();debugCtx.strokeStyle='rgba(255,255,255,.95)';debugCtx.lineWidth=1.2;debugCtx.stroke()});const minX=Math.max(8,Math.min(...points.map(p=>p.x))),minY=Math.max(28,Math.min(...points.map(p=>p.y))),text=`${label} ${Math.round(score*100)}%`;debugCtx.font='600 12px -apple-system, BlinkMacSystemFont, sans-serif';const textWidth=debugCtx.measureText(text).width+16,labelX=Math.min(minX,width-textWidth-8),labelY=minY-25;debugCtx.fillStyle='rgba(8,10,14,.82)';debugCtx.fillRect(labelX,labelY,textWidth,21);debugCtx.fillStyle='#fff';debugCtx.fillText(text,labelX+8,labelY+14)}
+function updateGestureDebug(lm,name='None',score=0,now=performance.now()){
+ if(!debugMode)return;
+ if(!lm?.length){
+  clearDebugCanvas();
+  $('#debugStateBadge').textContent=stream?'未检测到手':'摄像头关闭';
+  $('#debugStateBadge').className='bad';
+  $('#debugGestureIcon').textContent='?';
+  $('#debugRawGesture').textContent='未检测到手';
+  $('#debugRawScore').textContent='--';
+  $('#debugScoreBar').style.width='0%';
+  $('#debugCandidate').textContent='--';
+  $('#debugCurled').textContent='-- / 4';
+  $('#debugExtended').textContent='-- / 4';
+  $('#debugPinch').textContent='--';
+  $('#debugLock').textContent='可触发';
+  setDebugReason(stream?'让整只手进入画面，掌心朝向摄像头，并保持光线充足。':'请先开启摄像头，调试器才能读取手部关键点。','bad');
+  return
+ }
+ const metrics=handDebugMetrics(lm),rawLabel=debugGestureNames[name]||name,rawIcon=debugGestureIcons[name]||'✋',heart=isFingerHeart(lm),modelFist=name==='Closed_Fist'&&score>.24,fallbackFist=isLandmarkClosedFist(lm),modelOpen=name==='Open_Palm'&&score>.42,fallbackOpen=isLandmarkOpenPalm(lm);
+ let candidate='未形成动作',icon=rawIcon,candidateScore=score,recognized=false,fallback=false;
+ if(modelFist||fallbackFist){candidate='握拳';icon='✊';candidateScore=modelFist?score:.72;recognized=true;fallback=!modelFist}
+ else if(heart){candidate='指尖比心';icon='🫶';candidateScore=.84;recognized=true}
+ else if(name==='Thumb_Up'&&score>.45){candidate='点赞';icon='👍';recognized=true}
+ else if(name==='Pointing_Up'&&score>.45){candidate='数字 1';icon='☝️';recognized=true}
+ else if(name==='Victory'&&score>.45){candidate='数字 2';icon='✌️';recognized=true}
+ else if(modelOpen||fallbackOpen){candidate='张开手掌';icon='✋';candidateScore=modelOpen?score:.72;recognized=true;fallback=!modelOpen}
+ else if(name!=='None')candidate=`未绑定：${rawLabel}`;
+ const candidateSignalId={'握拳':'fist','指尖比心':'heart','点赞':'like','数字 1':'number1','数字 2':'number2','张开手掌':'open'}[candidate],mappedAction=candidateSignalId?(bindings[candidateSignalId]||'none'):'none',animationWait=Math.max(0,interactionLockUntil-now),signalWait=candidateSignalId?Math.max(0,(lastTriggered[candidateSignalId]||0)+(cooldowns[candidateSignalId]||1800)-now):0,remaining=Math.max(animationWait,signalWait),fistTriggered=candidate==='握拳'&&gestureLatch.has('fist'),unbound=recognized&&mappedAction==='none',badge=$('#debugStateBadge');
+ badge.textContent=unbound?'未绑定':fistTriggered?'已触发':remaining&&recognized?'等待空闲':candidate==='握拳'&&recognized?'最高优先':recognized?'动作已形成':'调整动作';
+ badge.className=unbound?'bad':fistTriggered||recognized&&!remaining?'ok':'';
+ $('#debugGestureIcon').textContent=icon;
+ $('#debugRawGesture').textContent=rawLabel;
+ $('#debugRawScore').textContent=`${Math.round(score*100)}%`;
+ $('#debugScoreBar').style.width=`${Math.max(0,Math.min(100,score*100))}%`;
+ $('#debugCandidate').textContent=recognized&&candidateSignalId?`${candidate} → ${actionName(mappedAction)}`:candidate;
+ $('#debugCurled').textContent=`${metrics.curled} / 4`;
+ $('#debugExtended').textContent=`${metrics.extended} / 4`;
+ $('#debugPinch').textContent=Number.isFinite(metrics.pinchRatio)?`${metrics.pinchRatio.toFixed(2)} / <0.42`:'--';
+ $('#debugLock').textContent=animationWait?`动画 ${Math.ceil(animationWait/1000)}秒`:signalWait?`冷却 ${Math.ceil(signalWait/1000)}秒`:'可触发';
+ if(unbound)setDebugReason(`动作“${candidate}”已识别，但当前绑定为“不执行动作”。请在“配置与数据”里修改绑定。`,'bad');
+ else if(fistTriggered)setDebugReason('商品切换已经执行。本次握拳已锁定，请先完全张开或移开手，再重新握拳。','ok');
+ else if(remaining)setDebugReason(animationWait?`动作已识别。保持当前动作，动画结束后仍在做该动作就会触发；松手则取消。还需约 ${Math.ceil(animationWait/1000)} 秒。`:`动作已识别，正在等待 ${Math.ceil(signalWait/1000)} 秒防重复冷却。保持动作即可。`,'warn');
+ else if(recognized&&fallback)setDebugReason(`原始模型没有稳定分类，但关键点兜底已经判断为“${candidate}”，可以触发。`,'ok');
+ else if(recognized)setDebugReason(candidate==='握拳'?'握拳已取得最高优先级，其他手势和表情不会抢先触发。':`动作“${candidate}”清晰，已达到触发条件。`,'ok');
+ else if(metrics.curled>0&&metrics.curled<3)setDebugReason(`当前只有 ${metrics.curled} 根手指明显弯曲；握拳至少需要 3 根，请把指尖继续收向掌心。`,'warn');
+ else if(name!=='None'&&score<=.45)setDebugReason(`模型倾向“${rawLabel}”，但置信度只有 ${Math.round(score*100)}%。请正对摄像头并短暂停留。`,'warn');
+ else setDebugReason('当前手型没有形成已绑定动作。让整只手入镜，动作做完整并保持约 0.2 秒。','warn');
+ drawHandDebug(lm,candidate,candidateScore)
+}
+function updateFaceDebug(result){if(!debugMode)return;const lm=result?.faceLandmarks?.[0];if(!lm){$('#debugExpression').textContent='未检测人脸';return}const b=blendshapeMap(result),smile=((b.mouthSmileLeft||0)+(b.mouthSmileRight||0))/2,eyeWide=((b.eyeWideLeft||0)+(b.eyeWideRight||0))/2,brow=b.browInnerUp||0,jaw=b.jawOpen||0;let label='中性',value=Math.max(smile,jaw,eyeWide,brow);if((eyeWide>.34&&brow>.28)||(jaw>.62&&brow>.35)){label='惊讶';value=Math.max(eyeWide,brow,jaw)}else if(smile>.42){label='微笑';value=smile}else if(jaw>.56){label='张嘴';value=jaw}$('#debugExpression').textContent=`${label} ${Math.round(value*100)}%`}
+function setDebugMode(enabled){debugMode=Boolean(enabled);const button=$('#debugModeBtn');button.classList.toggle('active',debugMode);button.setAttribute('aria-pressed',String(debugMode));button.textContent=debugMode?'关闭调试':'动作调试';$('#gestureDebugPanel').classList.toggle('hidden',!debugMode);debugCanvas.classList.toggle('hidden',!debugMode);if(debugMode){resizeDebugCanvas();updateGestureDebug(null,'None',0);updateFaceDebug(null);toast('动作调试模式已开启')}else{clearDebugCanvas();toast('动作调试模式已关闭')}}
+function triggerSignal(id,type='gesture',confidence=NaN){
+ const now=performance.now(),action=bindings[id]||'none';
+ if(id!=='fist'&&now<fistPriorityUntil){candidateState[id]=0;return false}
+ if(id==='fist'&&paused){
+  candidateState[id]=0;
+  showFistDecision('握拳已识别，但未切换商品','当前互动处于暂停状态。请先点击“恢复互动”，再重新握拳。','bad','互动已暂停',5000,action);
+  return false
+ }
+ if(action!=='none'&&now<interactionLockUntil){
+  const seconds=Math.max(1,Math.ceil((interactionLockUntil-now)/1000));
+  candidateState[id]=0;
+  if(id==='fist')showFistDecision('握拳已识别，但暂未切换',`上一段动画仍在播放，还需约 ${seconds} 秒。保持握拳会在空闲后自动重试，松手则取消。`,'warn',`等待动画 ${seconds}秒`,4200,action);
+  if(now-lastBusyNoticeAt>1200){lastBusyNoticeAt=now;$('#signalKind').textContent='动作保护';$('#gestureNow').textContent='上一动画播放中';$('#gestureConfidence').textContent=`${seconds}秒`}
+  return false
+ }
+ const cooldownRemaining=(lastTriggered[id]||0)+(cooldowns[id]||1800)-now;
+ if(cooldownRemaining>0){
+  candidateState[id]=0;
+  if(id==='fist'){const seconds=Math.max(1,Math.ceil(cooldownRemaining/1000));showFistDecision('握拳已识别，但暂未切换',`刚刚已经触发过一次。为防止连续跳过商品，仍需等待约 ${seconds} 秒；保持握拳即可。`,'warn',`防重复 ${seconds}秒`,4200,action)}
+  return false
+ }
+ lastTriggered[id]=now;
+ interactionLockUntil=now+actionPlaybackTime(action);
+ Object.keys(candidateState).forEach(key=>candidateState[key]=0);
+ setSignalStatus(id,confidence,type);
+ recordMetric(type==='expression'?'expressionTriggers':'gestureTriggers',id);
+ recordMetric('totalEvents');
+ if(action==='nextProduct')recordMetric('productShows');
+ if(id==='fist'){
+  if(action==='nextProduct')showFistDecision('握拳已识别，正在切换商品','识别、动作绑定和播放状态均正常，商品卡正在更新。','success','✓ 正在执行',3400,action);
+  else showFistDecision('握拳已识别，但不会切换商品',`当前握拳绑定的是“${boundActionName(action)}”，不是“下一件商品”。请到“配置与数据”修改握拳绑定。`,'bad','绑定不匹配',5600,action)
+ }
+ execute(action,{fromSignal:true});
+ log(`${type==='expression'?'表情':'手势'}识别：${[...gestures,...expressions].find(x=>x.id===id)?.name} → ${boundActionName(action)}`);
+ return true
+}
+function triggerGesture(id,score){return triggerSignal(id,'gesture',score)}
+function confirmCandidate(id,frames=4,type='gesture',score=NaN){candidateState[id]=(candidateState[id]||0)+1;if(candidateState[id]>=frames){candidateState[id]=0;return triggerSignal(id,type,score)}return false}
+function processRecognition(result,now){const lm=result.landmarks?.[0],builtin=result.gestures?.[0]?.[0],name=builtin?.categoryName||'None',score=builtin?.score||0;updateGestureDebug(lm,name,score,now);if(!lm){openPalmSince=0;gestureLatch.clear();fistPriorityUntil=0;return}const releaseFist=()=>{gestureLatch.delete('fist');candidateState.fist=0;candidateState.fistRelease=0},modelFist=name==='Closed_Fist'&&score>.24,landmarkFist=isLandmarkClosedFist(lm),fist=modelFist||landmarkFist,fistScore=modelFist?score:.72;if(fist){fistPriorityUntil=now+700;candidateState.fistRelease=0;for(const id of ['heart','like','number1','number2','open','smile','surprise','mouthOpen','nod'])candidateState[id]=0;if(!gestureLatch.has('fist')){candidateState.fist=(candidateState.fist||0)+1;$('#signalKind').textContent='最高优先手势';$('#gestureNow').textContent='握拳确认中…';$('#gestureConfidence').textContent=`${Math.round(fistScore*100)}%`;const decision=$('#fistDecision');if(candidateState.fist===1&&(decision.classList.contains('hidden')||decision.dataset.state==='detecting'))showFistDecision('看到握拳，正在确认','请保持约 0.2 秒。连续两帧都识别为握拳后，才会执行商品切换。','detecting','确认 1 / 2',1200,bindings.fist||'none');if(candidateState.fist>=2){candidateState.fist=0;if(triggerGesture('fist',fistScore))gestureLatch.add('fist')}}else if(now-(lastTriggered.fist||0)>900){showFistDecision('仍在识别同一次握拳','为了避免一次握拳连续跳过多个商品，请先完全松开手掌或把手移出画面，再重新握拳。','warn','等待松手复位',4200,bindings.fist||'none')}openPalmSince=0;return}candidateState.fistRelease=(candidateState.fistRelease||0)+1;if(candidateState.fistRelease>=3)releaseFist();if(isFingerHeart(lm)){confirmCandidate('heart',4,'gesture',.84);openPalmSince=0;return}if(name==='Thumb_Up'&&score>.45){confirmCandidate('like',3,'gesture',score);openPalmSince=0;return}if(name==='Pointing_Up'&&score>.45){confirmCandidate('number1',3,'gesture',score);openPalmSince=0;return}if(name==='Victory'&&score>.45){confirmCandidate('number2',3,'gesture',score);openPalmSince=0;return}const modelOpen=name==='Open_Palm'&&score>.42,open=modelOpen||isLandmarkOpenPalm(lm),openScore=modelOpen?score:.72;if(open){if(!openPalmSince)openPalmSince=now;$('#signalKind').textContent='手势识别';$('#gestureNow').textContent='手掌停留中…';$('#gestureConfidence').textContent=`${Math.round(openScore*100)}%`;if(now-openPalmSince>1350){triggerGesture('open',openScore);openPalmSince=now+3500}return}openPalmSince=0}
+function blendshapeMap(result){return Object.fromEntries((result.faceBlendshapes?.[0]?.categories||[]).map(x=>[x.categoryName,x.score]))}
+function detectNod(lm,now){if(!lm?.[1]||!lm?.[10]||!lm?.[152]){nodHistory=[];return false}const eyeY=(lm[33].y+lm[263].y)/2,faceHeight=Math.max(.08,lm[152].y-lm[10].y),ratio=(lm[1].y-eyeY)/faceHeight;nodHistory.push({value:ratio,t:now});nodHistory=nodHistory.filter(x=>now-x.t<900);if(nodHistory.length<5)return false;const values=nodHistory.map(x=>x.value),range=Math.max(...values)-Math.min(...values);let changes=0,last=0;for(let i=1;i<values.length;i++){const dir=Math.sign(values[i]-values[i-1]);if(dir&&last&&dir!==last)changes++;if(dir)last=dir}return range>.055&&changes>=1}
+function processFaceRecognition(result,now){updateFaceDebug(result);const lm=result.faceLandmarks?.[0];if(!lm){nodHistory=[];expressionLatch.clear();return}faceLastSeen=now;const b=blendshapeMap(result),smile=((b.mouthSmileLeft||0)+(b.mouthSmileRight||0))/2,eyeWide=((b.eyeWideLeft||0)+(b.eyeWideRight||0))/2,brow=b.browInnerUp||0,jaw=b.jawOpen||0;const surprise=(eyeWide>.34&&brow>.28)||(jaw>.62&&brow>.35);const mouth=jaw>.56&&!surprise;const candidates={surprise:{on:surprise,score:Math.max(eyeWide,brow,jaw),frames:2},smile:{on:smile>.42,score:smile,frames:3},mouthOpen:{on:mouth,score:jaw,frames:3}};for(const [id,c] of Object.entries(candidates)){if(!c.on){candidateState[id]=0;expressionLatch.delete(id);continue}if(!expressionLatch.has(id)&&confirmCandidate(id,c.frames,'expression',c.score))expressionLatch.add(id)}if(detectNod(lm,now)&&!expressionLatch.has('nod')){expressionLatch.add('nod');triggerSignal('nod','expression',.8);nodHistory=[]}if(nodHistory.length===0)expressionLatch.delete('nod')}
+async function recognitionLoop(){if(!stream||(!recognizer&&!faceLandmarker))return;const video=$('#video'),now=performance.now();if(video.readyState>=2&&video.currentTime!==lastVideoTime){lastVideoTime=video.currentTime;const handDue=recognizer&&now-lastHandTime>=72,faceDue=faceLandmarker&&now-lastFaceTime>=130;try{if(handDue){lastHandTime=now;processRecognition(recognizer.recognizeForVideo(video,now),now)}else if(faceDue){lastFaceTime=now;processFaceRecognition(faceLandmarker.detectForVideo(video,now),now)}}catch(e){console.warn(e)}}recognitionFrame=requestAnimationFrame(recognitionLoop)}
+async function startCamera(){try{if(!navigator.mediaDevices?.getUserMedia)throw new Error('unsupported');$('#cameraBtn').textContent='正在请求权限…';$('#cameraBtn').disabled=true;stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:960,max:1280},height:{ideal:540,max:720},frameRate:{ideal:30,max:30},facingMode:'user'},audio:false});const v=$('#video');v.srcObject=stream;await v.play();lastVideoTime=-1;lastHandTime=0;lastFaceTime=0;v.style.display='block';$('#cameraPlaceholder').style.display='none';if(debugMode)resizeDebugCanvas();$('#cameraBtn').textContent='关闭摄像头';$('#cameraStatus').textContent='摄像头正常 · 流畅模式';$('#permissionModal')?.classList.add('hidden');toast('摄像头已开启，正在加载手势与表情模型');log('摄像头权限已允许，已启用流畅识别调度，视频仅在本地处理');const model=await loadRecognizer();if(model){demoMode=false;cancelAnimationFrame(recognitionFrame);recognitionLoop()}}catch(e){console.error(e);const msg=e?.name==='NotAllowedError'?'摄像头权限被拒绝，请在浏览器地址栏重新允许。':e?.name==='NotFoundError'?'没有检测到可用摄像头。':'无法访问摄像头，请通过 localhost 或 HTTPS 打开。';toast(msg);$('#cameraBtn').textContent='重新开启摄像头'}finally{$('#cameraBtn').disabled=false}}
+function stopCamera(){cancelAnimationFrame(recognitionFrame);stream?.getTracks().forEach(t=>t.stop());stream=null;lastVideoTime=-1;lastHandTime=0;lastFaceTime=0;nodHistory=[];expressionLatch.clear();gestureLatch.clear();interactionLockUntil=0;fistPriorityUntil=0;updateGestureDebug(null,'None',0);updateFaceDebug(null);$('#video').style.display='none';$('#cameraPlaceholder').style.display='flex';$('#cameraBtn').textContent='开启摄像头';$('#cameraStatus').textContent='摄像头待开启';$('#statusPill').textContent='演示模式';log('摄像头、手势识别与表情识别已关闭')}
 
-  legacyHands=instance;
-  recognizer=instance;
-  engineType='legacy-hands';
-  legacyFrameBusy=false;
-  legacyFirstResult=false;
-  $('#statusPill').textContent='手势引擎已连接 · 正在初始化';
-  setRecognitionHealth('手势引擎已连接，正在读取首帧…','loading');
-  log('已连接 jsDelivr 手部关键点引擎');
-  return recognizer;
-}
+removeMissingGeneratedBindings();renderGestures();renderHistory();renderGeneratedPresets();renderSceneLibrary('festival');renderStats();renderCustomEffects();syncProductCard();renderCapabilities();resizeCanvas();window.addEventListener('resize',()=>{resizeCanvas();resizeDebugCanvas()});
+$('#allowCameraBtn').onclick=startCamera;$('#skipCameraBtn').onclick=()=>{$('#permissionModal').classList.add('hidden');demoMode=true;toast('已进入演示模式');log('用户暂时跳过摄像头授权')};$$('[data-action]').forEach(b=>b.onclick=()=>execute(b.dataset.action));
+$('#generateBtn').onclick=()=>{const text=$('#agentInput').value.trim();if(!text)return toast('请先描述想生成的效果');generateFromText(text)};$$('#chips button').forEach(b=>b.onclick=()=>{$('#agentInput').value=b.textContent.replace(/^[^\u4e00-\u9fa5]+/,'').trim();$('#generateBtn').click()});$$('#featuredScenes [data-scene]').forEach(b=>b.onclick=()=>generateScene(b.dataset.scene));$$('#sceneTabs button').forEach(b=>b.onclick=()=>{$$('#sceneTabs button').forEach(x=>x.classList.toggle('active',x===b));renderSceneLibrary(b.dataset.category)});$('#collapseScenesBtn').onclick=()=>{const lib=$('#sceneLibrary');lib.classList.toggle('hidden');$('#collapseScenesBtn').textContent=lib.classList.contains('hidden')?'展开':'收起'};
+$('#applyRecommendBtn').onclick=()=>{if(!pendingRecommendation)return;$('#agentInput').value=pendingRecommendation;$('#recommendCard').classList.add('hidden');$('#generateBtn').click()};$('#clearHistoryBtn').onclick=()=>{promptHistory=[];localStorage.removeItem('lingkongPromptHistory');renderHistory()};$('#cameraBtn').onclick=()=>stream?stopCamera():startCamera();$('#demoBtn').onclick=()=>{demoMode=!demoMode;$('#statusPill').textContent=demoMode?'演示模式':stream?'实时识别中':'请开启摄像头';toast(demoMode?'已进入演示模式，可用数字键模拟识别':'已关闭演示模式')};
+$('#debugModeBtn').onclick=()=>setDebugMode(!debugMode);$('#studioBtn').onclick=openStudio;$('#openStudioFromEffects').onclick=openStudio;$('#closeStudioBtn').onclick=closeStudio;$('#studioScrim').onclick=closeStudio;
+$('#resetStatsBtn').onclick=()=>{stats={gestureTriggers:0,expressionTriggers:0,productShows:0,effectPlays:0,totalEvents:0,bySignal:{}};saveJSON('lingkongStats',stats);renderStats();toast('互动统计已重置')};
+$('#resetBindingsBtn').onclick=()=>{bindings={...defaultBindings};saveJSON('lingkongBindings',bindings);renderBindings();renderGestures();toast('已恢复推荐绑定')};
+$('#addProductBtn').onclick=()=>{products.push({icon:'📦',name:'新商品',desc:'请输入商品描述',price:'¥0',old:'',tag:'自定义商品'});renderProductEditor();setTimeout(()=>$('#studioDrawer').scrollTo({top:$('#studioDrawer').scrollHeight,behavior:'smooth'}),50)};$('#saveProductsBtn').onclick=saveProductsFromEditor;
+$('#importEffectBtn').onclick=()=>$('#customEffectInput').click();$('#customEffectInput').onchange=e=>importCustomEffect(e.target.files?.[0]);$('#generatorMode').onchange=updateGeneratorNote;updateGeneratorNote();
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#studioDrawer').classList.contains('open'))return closeStudio();if(['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName))return;const signalMap={'0':'fist','1':'heart','2':'number1','3':'like','4':'open','5':'smile','6':'surprise','7':'mouthOpen','8':'nod'},sceneMap={'s':'雪花','h':'爱心雨','f':'烟花','c':'彩带','r':'清空全部特效'},key=e.key.toLowerCase();if(key==='d')return $('#debugModeBtn').click();if(signalMap[key])triggerSignal(signalMap[key],expressions.some(x=>x.id===signalMap[key])?'expression':'gesture',.99);else if(sceneMap[key])generateFromText(sceneMap[key])});
+log('系统已就绪：摄像头开启后会同时加载手势与表情识别');
 
-async function loadTaskVisionEngine(){
-  setRecognitionHealth('轻量引擎不可用，正在启用备用识别引擎…','loading');
-  $('#statusPill').textContent='正在启用备用引擎';
-  await loadMediaPipeModule();
-  const vision=await withTimeout(
-    FilesetResolver.forVisionTasks(MEDIA_PIPE_WASM_URLS[0]),
-    12000,
-    '备用引擎 WASM 加载'
-  );
-
-  let lastError=null;
-  for(const modelUrl of MEDIA_PIPE_MODEL_URLS){
-    try{
-      setRecognitionHealth('正在加载备用手势模型…','loading');
-      const instance=await withTimeout(
-        GestureRecognizer.createFromOptions(vision,{
-          baseOptions:{modelAssetPath:modelUrl},
-          runningMode:'VIDEO',
-          numHands:2,
-          minHandDetectionConfidence:.45,
-          minHandPresenceConfidence:.45,
-          minTrackingConfidence:.4
-        }),
-        16000,
-        '备用手势模型初始化'
-      );
-      recognizer=instance;
-      engineType='task-vision';
-      $('#statusPill').textContent='实时识别中 · 备用引擎';
-      setRecognitionHealth('备用手势引擎已就绪，请做动作','ready');
-      log(`备用手势引擎加载成功：${new URL(modelUrl).hostname}`);
-      return recognizer;
-    }catch(error){
-      lastError=error;
-      console.warn('备用模型地址失败：',modelUrl,error);
-    }
-  }
-  throw lastError||new Error('备用手势模型加载失败');
-}
-
-async function loadRecognizer(forceRetry=false){
-  if(recognizer&&!forceRetry)return recognizer;
-  if(recognizerPromise&&!forceRetry)return recognizerPromise;
-
-  if(forceRetry){
-    try{legacyHands?.close?.()}catch(error){console.warn('关闭旧引擎失败',error)}
-    try{recognizer?.close?.()}catch(error){console.warn('关闭旧识别器失败',error)}
-    recognizer=null;
-    legacyHands=null;
-    engineType='';
-    legacyFrameBusy=false;
-    legacyFirstResult=false;
-    recognizerPromise=null;
-    mediaPipeModulePromise=null;
-    GestureRecognizer=null;
-    FilesetResolver=null;
-  }
-
-  recognizerPromise=(async()=>{
-    modelLoading=true;
-    $('#retryGestureBtn')?.classList.add('hidden');
-    try{
-      try{
-        return await loadLegacyHandsEngine();
-      }catch(legacyError){
-        console.warn('轻量手部引擎连接失败，切换备用引擎',legacyError);
-        log(`轻量手部引擎失败：${legacyError?.message||legacyError}`);
-      }
-      return await loadTaskVisionEngine();
-    }catch(error){
-      console.error('All gesture engines failed:',error);
-      $('#statusPill').textContent=stream?'相机正常 · 手势引擎未连接':'手势引擎未连接';
-      setRecognitionHealth('手势引擎连接失败，请点击重新连接','error');
-      $('#retryGestureBtn')?.classList.remove('hidden');
-      toast('相机正常，但手势引擎连接失败');
-      log(`全部手势引擎连接失败：${error?.message||error}`);
-      return null;
-    }finally{
-      modelLoading=false;
-    }
-  })();
-
-  try{return await recognizerPromise}
-  finally{recognizerPromise=null}
-}
-
-function dist(a,b){return Math.hypot((a?.x||0)-(b?.x||0),(a?.y||0)-(b?.y||0))}
-function clamp01(value){return Math.max(0,Math.min(1,value))}
-function jointAngle(a,b,c){
-  const ab={x:a.x-b.x,y:a.y-b.y},cb={x:c.x-b.x,y:c.y-b.y};
-  const denom=Math.hypot(ab.x,ab.y)*Math.hypot(cb.x,cb.y);
-  if(!denom)return 0;
-  return Math.acos(Math.max(-1,Math.min(1,(ab.x*cb.x+ab.y*cb.y)/denom)))*180/Math.PI;
-}
-function palmScale(lm){return Math.max(.035,dist(lm[0],lm[9]))}
-function fingerStraightScore(lm,mcp,pip,dip,tip){
-  const a1=jointAngle(lm[mcp],lm[pip],lm[dip]);
-  const a2=jointAngle(lm[pip],lm[dip],lm[tip]);
-  const reach=dist(lm[tip],lm[0])/(dist(lm[pip],lm[0])||.001);
-  return clamp01((a1-120)/45)*.45+clamp01((a2-115)/50)*.35+clamp01((reach-1.0)/.22)*.2;
-}
-function thumbStraightScore(lm){
-  const angle=jointAngle(lm[2],lm[3],lm[4]);
-  const spread=dist(lm[4],lm[5])/(palmScale(lm)||.001);
-  return clamp01((angle-115)/55)*.55+clamp01((spread-.45)/.65)*.45;
-}
-function handPoseScores(lm){
-  const palm=palmScale(lm);
-  const index=fingerStraightScore(lm,5,6,7,8);
-  const middle=fingerStraightScore(lm,9,10,11,12);
-  const ring=fingerStraightScore(lm,13,14,15,16);
-  const pinky=fingerStraightScore(lm,17,18,19,20);
-  const thumb=thumbStraightScore(lm);
-  const folded=(1-index+1-middle+1-ring+1-pinky)/4;
-  const thumbUpDirection=clamp01(((lm[0].y-lm[4].y)/palm-.32)/.7);
-  const thumbUp=clamp01(thumb*.35+folded*.4+thumbUpDirection*.25);
-  const separation=clamp01((dist(lm[8],lm[12])/palm-.18)/.42);
-  const victory=clamp01(index*.32+middle*.32+(1-ring)*.16+(1-pinky)*.16+separation*.04);
-  const open=clamp01(index*.22+middle*.22+ring*.2+pinky*.2+thumb*.08+
-    clamp01((dist(lm[8],lm[20])/palm-.7)/1.1)*.08);
-  const pinch=dist(lm[4],lm[8])/palm;
-  const curled=(1-middle+1-ring+1-pinky)/3;
-  const heart=clamp01(clamp01((.62-pinch)/.42)*.68+curled*.32);
-  return{index,middle,ring,pinky,thumb,thumbUp,victory,open,heart,pinch,palm};
-}
-function isTwoHandHeart(allLandmarks){
-  if(!allLandmarks||allLandmarks.length<2)return false;
-  const [a,b]=allLandmarks;
-  const scale=(palmScale(a)+palmScale(b))/2;
-  const indexGap=dist(a[8],b[8])/scale;
-  const thumbGap=dist(a[4],b[4])/scale;
-  const palmsGap=dist(a[9],b[9])/scale;
-  return indexGap<.72&&thumbGap<.8&&palmsGap>.7&&palmsGap<3.5;
-}
-function palmCenter(lm){
-  const ids=[0,5,9,13,17];
-  return ids.reduce((acc,id)=>({x:acc.x+lm[id].x/ids.length,y:acc.y+lm[id].y/ids.length}),{x:0,y:0});
-}
-function detectWave(lm,openScore,now){
-  if(openScore<.67||!lm?.length){wristHistory=[];return{detected:false,moving:false,progress:0}}
-  const c=palmCenter(lm);
-  wristHistory.push({x:c.x,y:c.y,t:now});
-  wristHistory=wristHistory.filter(p=>now-p.t<950);
-  if(wristHistory.length<4)return{detected:false,moving:false,progress:0};
-  const xs=wristHistory.map(p=>p.x);
-  const range=Math.max(...xs)-Math.min(...xs);
-  let path=0,changes=0,lastDirection=0;
-  for(let i=1;i<wristHistory.length;i++){
-    const dx=wristHistory[i].x-wristHistory[i-1].x;
-    path+=Math.abs(dx);
-    const direction=Math.abs(dx)>.004?Math.sign(dx):0;
-    if(direction&&lastDirection&&direction!==lastDirection)changes++;
-    if(direction)lastDirection=direction;
-  }
-  const progress=clamp01(Math.max(range/.085,path/.18));
-  const moving=range>.025||path>.055;
-  return{detected:(range>.065&&path>.12&&(changes>=1||path>.2)),moving,progress};
-}
-function setRecognitionHealth(text,state=''){
-  const el=$('#recognitionHealth');if(!el)return;
-  el.textContent=text;el.dataset.state=state;
-  const retry=$('#retryGestureBtn');
-  if(retry)retry.classList.toggle('hidden',state!=='error');
-}
-function triggerGesture(id){
-  const now=performance.now();
-  if(now-lastTriggered[id]<(cooldowns[id]||1600))return false;
-  lastTriggered[id]=now;currentCandidate='';candidateFrames=0;candidateSince=0;
-  const labels={wave:'挥手',heart:'比心',like:'点赞',victory:'剪刀手',open:'手掌停留'};
-  setRecognitionHealth(`已触发：${labels[id]||id}`,'success');
-  ({wave:()=>execute('nextProduct'),heart:()=>execute('coupon'),like:()=>execute('like'),victory:()=>execute('lottery'),open:()=>execute('pause')}[id]||(()=>{}))();
-  return true;
-}
-function confirmCandidate(id,confidence,now,holdMs=240){
-  if(currentCandidate!==id){
-    currentCandidate=id;candidateSince=now;candidateFrames=1;
-  }else candidateFrames++;
-  lastCandidateAt=now;
-  const elapsed=now-candidateSince;
-  const labels={heart:'比心',like:'点赞',victory:'剪刀手'};
-  $('#gestureNow').textContent=`正在识别${labels[id]||id}`;
-  $('#gestureConfidence').textContent=`${Math.round(confidence*100)}%`;
-  setRecognitionHealth(`保持动作 ${Math.min(100,Math.round(elapsed/holdMs*100))}%`,'candidate');
-  if(elapsed>=holdMs&&candidateFrames>=2)triggerGesture(id);
-}
-function resetCandidateIfStale(now){
-  if(currentCandidate&&now-lastCandidateAt>180){
-    currentCandidate='';candidateFrames=0;candidateSince=0;
-  }
-}
-function processRecognition(result,now){
-  const all=result?.landmarks||[];
-  const lm=all[0];
-  const builtin=result?.gestures?.[0]?.[0];
-  if(!lm){
-    if(now-lastHandSeenAt>450){
-      $('#gestureNow').textContent='未检测到手';
-      $('#gestureConfidence').textContent='--';
-      setRecognitionHealth('请将手掌完整放进画面','idle');
-    }
-    wristHistory=[];openPalmSince=0;resetCandidateIfStale(now);
-    return;
-  }
-  lastHandSeenAt=now;
-  const scores=handPoseScores(lm);
-  const builtinName=builtin?.categoryName||'None';
-  const builtinScore=builtin?.score||0;
-  if(builtinName==='Thumb_Up')scores.thumbUp=Math.max(scores.thumbUp,builtinScore);
-  if(builtinName==='Victory')scores.victory=Math.max(scores.victory,builtinScore);
-  if(builtinName==='Open_Palm')scores.open=Math.max(scores.open,builtinScore);
-  const twoHandHeart=isTwoHandHeart(all);
-  if(twoHandHeart)scores.heart=1;
-
-  const wave=detectWave(lm,scores.open,now);
-  if(wave.detected){
-    $('#gestureNow').textContent='识别到挥手';
-    $('#gestureConfidence').textContent=`${Math.round(Math.max(scores.open,wave.progress)*100)}%`;
-    wristHistory=[];openPalmSince=0;triggerGesture('wave');return;
-  }
-  if(wave.moving&&scores.open>.66){
-    $('#gestureNow').textContent='正在识别挥手';
-    $('#gestureConfidence').textContent=`${Math.round(wave.progress*100)}%`;
-    setRecognitionHealth('继续左右挥动手掌','candidate');
-    openPalmSince=0;resetCandidateIfStale(now);return;
-  }
-
-  const candidates=[
-    {id:'heart',score:scores.heart,threshold:twoHandHeart?.68:.7,hold:twoHandHeart?150:260},
-    {id:'like',score:scores.thumbUp,threshold:.68,hold:240},
-    {id:'victory',score:scores.victory,threshold:.72,hold:230}
-  ].sort((a,b)=>b.score-a.score);
-  const best=candidates[0];
-  if(best.score>=best.threshold){
-    openPalmSince=0;
-    confirmCandidate(best.id,best.score,now,best.hold);
-    return;
-  }
-
-  if(scores.open>.76){
-    const center=palmCenter(lm);
-    const recent=wristHistory.filter(p=>now-p.t<400);
-    let movement=0;
-    for(let i=1;i<recent.length;i++)movement+=Math.abs(recent[i].x-recent[i-1].x);
-    if(movement<.045){
-      if(!openPalmSince)openPalmSince=now;
-      const held=now-openPalmSince;
-      $('#gestureNow').textContent='手掌停留中';
-      $('#gestureConfidence').textContent=`${Math.round(scores.open*100)}%`;
-      setRecognitionHealth(`保持静止 ${Math.min(100,Math.round(held/2100*100))}%`,'candidate');
-      if(held>2100){triggerGesture('open');openPalmSince=now+3500}
-      resetCandidateIfStale(now);
-      return;
-    }
-  }
-  openPalmSince=0;resetCandidateIfStale(now);
-  const top=Math.max(scores.heart,scores.thumbUp,scores.victory,scores.open,builtinScore);
-  $('#gestureNow').textContent='检测到手';
-  $('#gestureConfidence').textContent=`${Math.round(top*100)}%`;
-  setRecognitionHealth('手部追踪正常，请完整展示动作','tracking');
-}
-function recognitionLoop(){
-  if(!stream||!recognizer){recognitionFrame=null;return}
-  recognitionFrame=requestAnimationFrame(recognitionLoop);
-  const video=$('#video'),now=performance.now();
-  if(video.readyState<2||video.currentTime===lastVideoTime)return;
-
-  const interval=engineType==='legacy-hands'?75:55;
-  if(now-lastInferenceAt<interval)return;
-  lastInferenceAt=now;
-  lastVideoTime=video.currentTime;
-
-  if(engineType==='legacy-hands'){
-    if(legacyFrameBusy)return;
-    legacyFrameBusy=true;
-    Promise.resolve(recognizer.send({image:video}))
-      .catch(error=>{
-        legacyFrameBusy=false;
-        inferenceErrors++;
-        if(inferenceErrors<=3)console.warn('轻量手势引擎单帧失败',error);
-        if(inferenceErrors===3){
-          $('#statusPill').textContent='轻量引擎运行异常';
-          setRecognitionHealth('轻量引擎异常，正在切换备用引擎…','loading');
-          loadRecognizer(true).then(model=>{
-            if(model&&stream){
-              cancelAnimationFrame(recognitionFrame);
-              recognitionLoop();
-            }
-          });
-        }
-      });
-    return;
-  }
-
-  try{
-    const timestamp=Math.max(0,Math.round(now));
-    const result=recognizer.recognizeForVideo(video,timestamp);
-    inferenceErrors=0;
-    processRecognition(result,now);
-  }catch(error){
-    inferenceErrors++;
-    if(inferenceErrors<=3)console.warn('备用引擎单帧识别失败',error);
-    if(inferenceErrors===3){
-      $('#statusPill').textContent='识别运行异常';
-      setRecognitionHealth('识别引擎异常，请重新连接','error');
-      $('#retryGestureBtn')?.classList.remove('hidden');
-      log('连续三帧识别失败，请重新连接手势引擎');
-    }
-  }
-}
-async function requestCameraStream(){
-  try{
-    return await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},facingMode:'user'},audio:false});
-  }catch(error){
-    if(error?.name!=='OverconstrainedError'&&error?.name!=='ConstraintNotSatisfiedError')throw error;
-    return navigator.mediaDevices.getUserMedia({video:true,audio:false});
-  }
-}
-function setCameraLoading(loading){
-  cameraStarting=loading;
-  const top=$('#cameraBtn'),allow=$('#allowCameraBtn');
-  top.disabled=loading;allow.disabled=loading;
-  if(loading){top.textContent='正在请求权限…';allow.textContent='正在开启…'}
-  else{allow.textContent='允许摄像头';if(!stream)top.textContent='开启摄像头'}
-}
-async function startCamera(){
-  if(cameraStarting||stream)return;
-  const session=++cameraSession;
-  setCameraLoading(true);
-  try{
-    if(!navigator.mediaDevices?.getUserMedia)throw Object.assign(new Error('当前浏览器不支持摄像头 API'),{name:'NotSupportedError'});
-    if(!window.isSecureContext&&!['localhost','127.0.0.1'].includes(location.hostname))throw Object.assign(new Error('需要 HTTPS 或 localhost'),{name:'SecurityError'});
-    const newStream=await requestCameraStream();
-    if(session!==cameraSession){newStream.getTracks().forEach(track=>track.stop());return}
-    stream=newStream;
-    window.LingkongCamera?.adoptStream(stream);
-    const video=$('#video');
-    video.srcObject=stream;
-    await withTimeout(video.play(),8000,'摄像头画面启动');
-    if(session!==cameraSession)return;
-    video.style.display='block';
-    $('#cameraPlaceholder').style.display='none';
-    $('#cameraBtn').textContent='关闭摄像头';
-    $('#cameraStatus').textContent='摄像头正常';
-    $('#statusPill').textContent='相机已开启 · 正在加载识别';setRecognitionHealth('相机正常，正在连接手势引擎…','loading');
-    $('#permissionModal')?.classList.add('hidden');
-    demoMode=false;lastVideoTime=-1;lastInferenceAt=0;inferenceErrors=0;
-    toast('摄像头已开启');
-    log('摄像头权限已允许，开始加载手势模型');
-    loadRecognizer().then(model=>{
-      if(session!==cameraSession||!stream)return;
-      if(model){
-        cancelAnimationFrame(recognitionFrame);
-        recognitionLoop();
-        setTimeout(()=>{
-          if(stream&&engineType==='legacy-hands'&&!legacyFirstResult){
-            setRecognitionHealth('引擎已连接但首帧较慢，请保持手掌在画面中','candidate');
-          }
-        },5000);
-      }
-    });
-  }catch(error){
-    console.error('Camera start failed:',error);
-    stream?.getTracks().forEach(track=>track.stop());
-    stream=null;
-    const video=$('#video');video.pause();video.srcObject=null;video.style.display='none';
-    $('#cameraPlaceholder').style.display='flex';
-    $('#cameraStatus').textContent='摄像头开启失败';
-    $('#statusPill').textContent='演示模式';
-    const msg=error?.name==='NotAllowedError'?'摄像头权限被拒绝，请在地址栏左侧重新允许。':error?.name==='NotFoundError'?'没有检测到可用摄像头。':error?.name==='NotReadableError'?'摄像头正被其他软件占用，请关闭后重试。':error?.name==='SecurityError'?'请通过 localhost 或 HTTPS 打开网站。':'无法打开摄像头，请刷新后重试。';
-    toast(msg);log(`摄像头启动失败：${error?.name||error?.message||error}`);
-  }finally{
-    if(session===cameraSession)setCameraLoading(false);
-  }
-}
-function stopCamera(){
-  cameraSession++;
-  cancelAnimationFrame(recognitionFrame);recognitionFrame=null;
-  stream?.getTracks().forEach(track=>track.stop());stream=null;window.LingkongCamera?.adoptStream(null);
-  const video=$('#video');video.pause();video.srcObject=null;video.style.display='none';
-  wristHistory=[];openPalmSince=0;currentCandidate='';candidateFrames=0;candidateSince=0;lastCandidateAt=0;lastHandSeenAt=0;lastVideoTime=-1;lastInferenceAt=0;inferenceErrors=0;legacyFrameBusy=false;
-  $('#cameraPlaceholder').style.display='flex';
-  $('#cameraBtn').disabled=false;$('#cameraBtn').textContent='开启摄像头';
-  $('#allowCameraBtn').disabled=false;$('#allowCameraBtn').textContent='允许摄像头';
-  $('#cameraStatus').textContent='摄像头待开启';
-  $('#statusPill').textContent='演示模式';
-  $('#gestureNow').textContent='等待动作';$('#gestureConfidence').textContent='--';setRecognitionHealth('手势引擎：等待开启','idle');
-  log('摄像头与手势识别已关闭');
-}
-
-function reportRuntimeError(message,error){
-  console.error(message,error);
-  const pill=document.querySelector('#statusPill');if(pill)pill.textContent='页面运行异常';
-  const logList=document.querySelector('#logList');if(logList){const item=document.createElement('div');item.className='log-item';item.textContent=`运行异常：${error?.message||message}`;logList.prepend(item)}
-}
-function initApp(){
-  try{
-    const required=['effectCanvas','allowCameraBtn','skipCameraBtn','cameraBtn','video','cameraPlaceholder','agentInput','generateBtn','logList','recognitionHealth','retryGestureBtn'];
-    const missing=required.filter(id=>!document.getElementById(id));
-    if(missing.length)throw new Error(`页面元素缺失：${missing.join(', ')}`);
-    renderGestures();renderHistory();renderSceneLibrary('festival');resizeCanvas();
-    window.addEventListener('resize',resizeCanvas);
-    window.LingkongCamera?.register({start:startCamera,stop:stopCamera,toggle:()=>stream?stopCamera():startCamera()});
-    window.__lingkongMainReady=true;
-    $('#retryGestureBtn').onclick=async()=>{
-      if(!stream)return toast('请先开启摄像头');
-      $('#retryGestureBtn').classList.add('hidden');
-      setRecognitionHealth('正在重新连接手势引擎…','loading');
-      const model=await loadRecognizer(true);
-      if(model&&stream){cancelAnimationFrame(recognitionFrame);lastVideoTime=-1;recognitionLoop()}
-    };
-    $('#skipCameraBtn').addEventListener('click',()=>{demoMode=true;toast('已进入演示模式');log('用户暂时跳过摄像头授权')});
-    $$('[data-action]').forEach(button=>button.onclick=()=>execute(button.dataset.action));
-    $('#generateBtn').onclick=()=>{const text=$('#agentInput').value.trim();if(!text)return toast('请先描述想生成的效果');generateFromText(text)};
-    $$('#chips button').forEach(button=>button.onclick=()=>{$('#agentInput').value=button.textContent.replace(/^[^\u4e00-\u9fa5]+/,'').trim();$('#generateBtn').click()});
-    $$('#featuredScenes [data-scene]').forEach(button=>button.onclick=()=>generateScene(button.dataset.scene));
-    $$('#sceneTabs button').forEach(button=>button.onclick=()=>{$$('#sceneTabs button').forEach(item=>item.classList.toggle('active',item===button));renderSceneLibrary(button.dataset.category)});
-    $('#collapseScenesBtn').onclick=()=>{const library=$('#sceneLibrary');library.classList.toggle('hidden');$('#collapseScenesBtn').textContent=library.classList.contains('hidden')?'展开':'收起'};
-    $('#applyRecommendBtn').onclick=()=>{if(!pendingRecommendation)return;$('#agentInput').value=pendingRecommendation;$('#recommendCard').classList.add('hidden');$('#generateBtn').click()};
-    $('#clearHistoryBtn').onclick=()=>{promptHistory=[];localStorage.removeItem('lingkongPromptHistory');renderHistory()};
-    
-    $('#demoBtn').onclick=()=>{demoMode=!demoMode;$('#statusPill').textContent=demoMode?'演示模式':stream?'实时识别中':'请开启摄像头';toast(demoMode?'已进入演示模式':'请开启摄像头使用识别模式')};
-    window.addEventListener('keydown',event=>{if(['INPUT','TEXTAREA'].includes(document.activeElement?.tagName))return;const map={'1':'nextProduct','2':'coupon','3':'like','4':'lottery','5':'pause','s':'雪花','h':'爱心雨','f':'烟花','c':'彩带','r':'清空全部特效'},action=map[event.key.toLowerCase()];if(!action)return;if(['nextProduct','coupon','like','lottery','pause'].includes(action))execute(action);else generateFromText(action)});
-    $('#agentInput').addEventListener('keydown',event=>{if((event.metaKey||event.ctrlKey)&&event.key==='Enter')$('#generateBtn').click()});
-    log('系统已就绪：摄像头会先打开，手势模型随后加载');
-
-    if(window.__lingkongFallbackStream&&!stream){
-      stream=window.__lingkongFallbackStream;
-      window.LingkongCamera?.adoptStream(stream);
-      const video=$('#video');
-      video.srcObject=stream;
-      video.style.display='block';
-      $('#cameraPlaceholder').style.display='none';
-      $('#permissionModal')?.classList.add('hidden');
-      $('#cameraBtn').textContent='关闭摄像头';
-      $('#cameraStatus').textContent='摄像头正常';
-      $('#statusPill').textContent='相机已开启 · 正在加载识别';
-      loadRecognizer().then(model=>{if(model&&stream){cancelAnimationFrame(recognitionFrame);recognitionLoop()}});
-    }
-
-  }catch(error){reportRuntimeError('初始化失败',error)}
-}
-window.addEventListener('error',event=>reportRuntimeError('脚本错误',event.error||new Error(event.message)));
-window.addEventListener('unhandledrejection',event=>reportRuntimeError('异步运行错误',event.reason));
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initApp,{once:true});else initApp();
+$('#agentInput').addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){$('#generateBtn').click()}});

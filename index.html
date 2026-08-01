@@ -1,205 +1,33 @@
 <!doctype html>
 <html lang="zh-CN">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="referrer" content="strict-origin-when-cross-origin" />
   <title>灵控｜AI 场景导演与手势直播助手</title>
-  <link rel="stylesheet" href="./styles.css?v=69" />
-
-  <script>
-  (() => {
-    const state = {
-      stream: null,
-      busy: false,
-      fullStart: null,
-      fullStop: null,
-      fullToggle: null
-    };
-
-    const el = id => document.getElementById(id);
-
-    function setStatus(text, isError = false) {
-      const status = el('bootStatus');
-      if (!status) return;
-      status.textContent = text;
-      status.classList.toggle('error', isError);
-    }
-
-    function setBusy(busy) {
-      state.busy = busy;
-      const allow = el('allowCameraBtn');
-      const top = el('cameraBtn');
-      if (allow) {
-        allow.disabled = busy;
-        allow.textContent = busy ? '正在开启…' : '允许摄像头';
-      }
-      if (top) {
-        top.disabled = busy;
-        if (busy) top.textContent = '正在请求权限…';
-        else if (!state.stream) top.textContent = '开启摄像头';
-      }
-    }
-
-    async function basicStart() {
-      if (state.busy || state.stream) return;
-
-      setBusy(true);
-      setStatus('正在向浏览器请求摄像头权限…');
-
-      try {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          throw Object.assign(new Error('当前浏览器不支持摄像头 API'), { name: 'NotSupportedError' });
-        }
-
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user' },
-          audio: false
-        });
-
-        state.stream = stream;
-        window.__lingkongFallbackStream = stream;
-
-        const video = el('video');
-        if (!video) throw new Error('页面缺少视频元素');
-
-        video.srcObject = stream;
-        video.muted = true;
-        video.playsInline = true;
-        await video.play();
-
-        video.style.display = 'block';
-        const placeholder = el('cameraPlaceholder');
-        if (placeholder) placeholder.style.display = 'none';
-
-        const modal = el('permissionModal');
-        if (modal) modal.classList.add('hidden');
-
-        const cameraStatus = el('cameraStatus');
-        if (cameraStatus) cameraStatus.textContent = '摄像头正常';
-
-        const pill = el('statusPill');
-        if (pill) pill.textContent = '基础相机模式';
-
-        const top = el('cameraBtn');
-        if (top) top.textContent = '关闭摄像头';
-
-        setStatus('摄像头已开启；主程序加载后会自动接管手势识别。');
-      } catch (error) {
-        console.error('[Lingkong fallback camera]', error);
-        const message =
-          error?.name === 'NotAllowedError' ? '摄像头权限被拒绝，请点击地址栏左侧图标并改为允许。' :
-          error?.name === 'NotFoundError' ? '没有检测到可用摄像头。' :
-          error?.name === 'NotReadableError' ? '摄像头可能被其他软件占用。' :
-          error?.name === 'SecurityError' ? '请通过 localhost 或 HTTPS 打开网站。' :
-          `摄像头启动失败：${error?.message || '未知错误'}`;
-        setStatus(message, true);
-      } finally {
-        setBusy(false);
-      }
-    }
-
-    function basicStop() {
-      const stream = state.stream || window.__lingkongFallbackStream;
-      stream?.getTracks?.().forEach(track => track.stop());
-      state.stream = null;
-      window.__lingkongFallbackStream = null;
-
-      const video = el('video');
-      if (video) {
-        video.pause();
-        video.srcObject = null;
-        video.style.display = 'none';
-      }
-
-      const placeholder = el('cameraPlaceholder');
-      if (placeholder) placeholder.style.display = 'flex';
-
-      const cameraStatus = el('cameraStatus');
-      if (cameraStatus) cameraStatus.textContent = '摄像头待开启';
-
-      const pill = el('statusPill');
-      if (pill) pill.textContent = '演示模式';
-
-      const top = el('cameraBtn');
-      if (top) top.textContent = '开启摄像头';
-
-      setStatus('摄像头已关闭。');
-    }
-
-    window.LingkongCamera = {
-      register(handlers = {}) {
-        state.fullStart = handlers.start || null;
-        state.fullStop = handlers.stop || null;
-        state.fullToggle = handlers.toggle || null;
-        setStatus('页面程序已连接，可以开启摄像头。');
-      },
-      async start(event) {
-        event?.preventDefault?.();
-        event?.stopPropagation?.();
-        if (state.fullStart) return state.fullStart();
-        return basicStart();
-      },
-      stop(event) {
-        event?.preventDefault?.();
-        event?.stopPropagation?.();
-        if (state.fullStop) return state.fullStop();
-        return basicStop();
-      },
-      toggle(event) {
-        event?.preventDefault?.();
-        event?.stopPropagation?.();
-        if (state.fullToggle) return state.fullToggle();
-        return (state.stream || window.__lingkongFallbackStream) ? basicStop() : basicStart();
-      },
-      skip(event) {
-        event?.preventDefault?.();
-        event?.stopPropagation?.();
-        const modal = el('permissionModal');
-        if (modal) modal.classList.add('hidden');
-        const pill = el('statusPill');
-        if (pill) pill.textContent = '演示模式';
-      },
-      adoptStream(stream) {
-        state.stream = stream || null;
-      }
-    };
-
-    document.addEventListener('DOMContentLoaded', () => {
-      setStatus('基础相机控制已就绪，正在连接完整程序…');
-    }, { once: true });
-
-    window.addEventListener('error', event => {
-      if (!window.__lingkongMainReady) {
-        setStatus(`主程序加载异常，但仍可尝试基础相机：${event.message || '未知错误'}`, true);
-      }
-    });
-
-    console.log('[Lingkong] camera bootstrap v6.9 ready');
-  })();
-  </script>
-
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="features.css" />
 </head>
+
 <body>
   <div id="permissionModal" class="permission-modal">
     <div class="permission-card">
       <div class="permission-icon">📷</div>
       <h2>开启摄像头体验灵控</h2>
-      <p>灵控会在本地读取摄像头画面，用于直播预览与实时手势识别。画面不会上传或保存。</p>
+      <p>灵控会在本地读取摄像头画面，用于直播预览与实时手势、表情识别。画面不会上传或保存。</p>
       <div class="permission-actions">
-        <button type="button" id="skipCameraBtn" class="secondary" onclick="window.LingkongCamera.skip(event)">暂不开启</button>
-        <button type="button" id="allowCameraBtn" class="primary" onclick="window.LingkongCamera.start(event)">允许摄像头</button>
+        <button id="skipCameraBtn" class="secondary">暂不开启</button>
+        <button id="allowCameraBtn" class="primary">允许摄像头</button>
       </div>
       <p class="permission-note">建议使用最新版 Chrome，并通过 localhost 或 HTTPS 打开。</p>
-      <p id="bootStatus" class="boot-status">基础相机控制正在启动…</p>
     </div>
   </div>
 
   <div class="app-shell">
     <header class="topbar">
       <div>
-        <div class="brand">灵控 <span>LINGKONG AI</span></div>
-        <div class="slogan">挥手之间，掌控无限。</div>
+        <div class="brand">灵控 <span>LiveSpark AI</span></div>
+        <div class="slogan">一手掌控，互动无限。</div>
       </div>
       <div class="system-status">
         <span class="status-dot online"></span><span>AI 已连接</span>
@@ -209,38 +37,88 @@
         <span id="statusPill">演示模式</span>
       </div>
       <div class="top-actions">
-        <button type="button" id="cameraBtn" class="secondary" onclick="window.LingkongCamera.toggle(event)">开启摄像头</button>
-        <button type="button" id="demoBtn" class="primary">切换演示模式</button>
+        <button id="cameraBtn" class="secondary">开启摄像头</button>
+        <button id="debugModeBtn" class="secondary debug-toggle" aria-pressed="false">动作调试</button>
+        <button id="studioBtn" class="secondary">配置与数据</button>
+        <button id="demoBtn" class="primary">切换演示模式</button>
       </div>
     </header>
 
     <main class="workspace">
       <aside class="panel left-panel">
-        <div class="panel-title"><span>手势控制</span><small>识别即执行</small></div>
+        <div class="panel-title"><span>实时识别</span><small>全部在本机处理</small></div>
+        <div class="model-health">
+          <div><span id="handModelDot" class="model-dot"></span><b>手势模型</b><small id="handModelStatus">待加载</small></div>
+          <div><span id="faceModelDot" class="model-dot"></span><b>表情模型</b><small id="faceModelStatus">待加载</small></div>
+        </div>
+        <div class="mini-label">手势动作</div>
         <div id="gestureList" class="gesture-list"></div>
+        <div class="mini-label">表情与头部动作</div>
+        <div id="expressionList" class="gesture-list expression-list"></div>
         <div class="tip-card">
           <strong>演示快捷键</strong>
-          <p>挥手：张开手掌左右移动<br>比心：拇指与食指捏合，也支持双手爱心<br>点赞/剪刀手：保持约 0.3 秒<br>张开手掌：静止保持约 2 秒</p>
+          <p>0 握拳 · 1 比心 · 2 数字1 · 3 点赞 · 4 张开手掌 · 5 微笑 · 6 惊讶 · D 动作调试</p>
         </div>
       </aside>
 
       <section class="stage-wrap">
         <div class="live-stage" id="liveStage">
           <video id="video" autoplay playsinline muted></video>
+          <canvas id="debugCanvas" class="debug-canvas hidden"></canvas>
           <div id="cameraPlaceholder" class="camera-placeholder">
             <div class="placeholder-orb">✦</div>
             <h2>直播画面预览</h2>
             <p>开启摄像头，或使用演示模式体验完整交互链路。</p>
           </div>
           <canvas id="effectCanvas"></canvas>
+          <div id="customEffectLayer" class="custom-effect-layer"></div>
           <div id="ambientGlow" class="ambient-glow"></div>
+          <div id="countdownOverlay" class="countdown-overlay hidden"><span
+              id="countdownValue">3</span><small>准备开抢</small></div>
 
           <div class="live-badge">● 直播中</div>
           <div class="viewer-count">👁 <span id="viewerCount">12,680</span></div>
-          <div class="gesture-now">当前识别：<strong id="gestureNow">等待动作</strong><span id="gestureConfidence">--</span></div>
-          <div id="recognitionHealth" class="recognition-health">手势引擎：等待开启</div>
-          <button type="button" id="retryGestureBtn" class="recognition-retry hidden">重新连接手势引擎</button>
-          <div id="aiInsight" class="ai-insight hidden"><span>✦ 灵控 AI</span><strong id="aiInsightText">正在观察直播状态</strong></div>
+          <div class="gesture-now"><span id="signalKind">AI 识别</span><strong id="gestureNow">等待动作</strong><span
+              id="gestureConfidence">--</span></div>
+          <div id="fistDecision" class="fist-decision hidden" role="status" aria-live="polite">
+            <div class="fist-decision-icon">✊</div>
+            <div class="fist-decision-copy">
+              <small>握拳执行诊断</small>
+              <strong id="fistDecisionTitle">握拳已识别</strong>
+              <p id="fistDecisionReason">正在检查动作绑定与播放状态</p>
+              <div class="fist-decision-flow">
+                <span class="ok">✓ 已识别</span>
+                <span id="fistDecisionBinding">→ 下一件商品</span>
+                <span id="fistDecisionExecution">等待执行</span>
+              </div>
+            </div>
+          </div>
+          <div id="gestureDebugPanel" class="gesture-debug-panel hidden">
+            <div class="debug-panel-head">
+              <div><small>HAND TRACKING</small><strong>动作调试器</strong></div>
+              <span id="debugStateBadge">等待摄像头</span>
+            </div>
+            <div class="debug-primary">
+              <span id="debugGestureIcon">✋</span>
+              <div><small>模型原始判断</small><strong id="debugRawGesture">未检测到手</strong><em id="debugRawScore">--</em></div>
+            </div>
+            <div class="debug-score-track"><i id="debugScoreBar"></i></div>
+            <div class="debug-metrics">
+              <div><small>当前候选</small><b id="debugCandidate">--</b></div>
+              <div><small>弯曲手指</small><b id="debugCurled">-- / 4</b></div>
+              <div><small>张开手指</small><b id="debugExtended">-- / 4</b></div>
+              <div><small>拇指食指距离</small><b id="debugPinch">--</b></div>
+              <div><small>表情判断</small><b id="debugExpression">等待人脸</b></div>
+              <div><small>动作保护</small><b id="debugLock">可触发</b></div>
+            </div>
+            <div id="debugReason" class="debug-reason warn"><span></span>
+              <p>开启摄像头后会显示动作诊断。</p>
+            </div>
+            <div class="debug-legend"><span><i class="joint wrist"></i>手腕</span><span><i
+                  class="joint normal"></i>关节</span><span><i class="joint tip"></i>指尖</span></div>
+          </div>
+          <div id="aiInsight" class="ai-insight hidden"><span>✦ 灵控 AI</span><strong id="aiInsightText">正在观察直播状态</strong>
+          </div>
 
           <div class="comment-stream" id="commentStream">
             <div><b>小橘子：</b>这个功能也太酷了</div>
@@ -262,7 +140,9 @@
             <div>限时福利</div><strong>满 299 减 60</strong><span>已发放到直播间</span>
           </div>
           <div id="lottery" class="lottery hidden">
-            <div class="lottery-wheel">🎁</div><h3>幸运抽奖开启</h3><p id="winnerText">正在抽取幸运观众…</p>
+            <div class="lottery-wheel">🎁</div>
+            <h3>幸运抽奖开启</h3>
+            <p id="winnerText">正在抽取幸运观众…</p>
           </div>
           <div id="actionPopup" class="action-popup hidden">
             <div id="actionPopupIcon" class="action-popup-icon">👋</div>
@@ -280,10 +160,10 @@
         </div>
 
         <div class="quick-controls">
-          <button type="button" data-action="nextProduct">👋 下一件商品</button>
-          <button type="button" data-action="coupon">🫶 发优惠券</button>
-          <button type="button" data-action="like">👍 点赞互动</button>
-          <button type="button" data-action="lottery">✌️ 开启抽奖</button>
+          <button data-action="coins">🫶 金币雨</button>
+          <button data-action="product1">☝️ 商品 1</button>
+          <button data-action="fan">👍 粉丝互动</button>
+          <button data-action="countdown">✋ 开始倒计时</button>
         </div>
       </section>
 
@@ -291,23 +171,35 @@
         <div class="ai-header">
           <div class="ai-avatar">✦</div>
           <div><strong>灵控 AI Scene Director</strong><small>直播场景导演</small></div>
-          <span class="ai-online">在线</span>
+          <span id="aiEngineBadge" class="ai-online">本地编排</span>
         </div>
-        <p class="ai-intro">描述你想营造的直播氛围，我会理解场景，并自动编排一整套匹配常识的视觉效果。</p>
+        <p class="ai-intro">描述氛围、颜色、速度与时长，系统会生成可复用的特效方案并保存到自定义特效库。</p>
 
         <div id="recommendCard" class="recommend-card hidden">
           <div class="recommend-icon">✨</div>
-          <div><small>灵控 AI 建议</small><strong id="recommendTitle">为新品添加登场光效</strong><p id="recommendDesc">让观众更快注意到刚刚切换的商品。</p></div>
-          <button type="button" id="applyRecommendBtn">一键应用</button>
+          <div><small>灵控 AI 建议</small><strong id="recommendTitle">为新品添加登场光效</strong>
+            <p id="recommendDesc">让观众更快注意到刚刚切换的商品。</p>
+          </div>
+          <button id="applyRecommendBtn">一键应用</button>
         </div>
 
         <div class="agent-box">
-          <textarea id="agentInput" placeholder="例如：今天是春节直播，营造热闹喜庆的新年氛围"></textarea>
-          <div class="agent-hint"><span>支持自然语言场景描述</span><kbd>⌘ Enter</kbd></div>
-          <button type="button" id="generateBtn" class="primary full">生成完整场景方案</button>
+          <textarea id="agentInput" placeholder="例如：大量绿色爱心雨，缓慢飘落，持续 8 秒"></textarea>
+          <div class="generator-mode-row">
+            <label for="generatorMode">生成引擎</label>
+            <select id="generatorMode">
+              <option value="smart">即时智能编排</option>
+              <option value="local-ai">本地大模型（实验）</option>
+            </select>
+          </div>
+          <div id="generatorNote" class="agent-hint"><span>零配置，本地规则与特效 DSL</span><kbd>⌘ Enter</kbd></div>
+          <button id="generateBtn" class="primary full">生成并加入自定义特效</button>
         </div>
 
-        <div id="sceneSummary" class="scene-summary hidden"><small>本次生成方案</small><strong id="sceneSummaryTitle">冬日氛围</strong><p id="sceneSummaryDesc">白色雪花 · 冰蓝气泡 · 慢速 · 12 秒</p></div>
+        <div id="sceneSummary" class="scene-summary hidden"><small>本次生成方案</small><strong
+            id="sceneSummaryTitle">冬日氛围</strong>
+          <p id="sceneSummaryDesc">白色雪花 · 冰蓝气泡 · 慢速 · 12 秒</p>
+        </div>
 
         <div id="thinkingPanel" class="thinking-panel hidden">
           <div class="thinking-title"><span class="spinner"></span>灵控 AI 正在设计</div>
@@ -318,34 +210,44 @@
 
         <div class="section-label split"><span>热门场景</span><small>点击即生成</small></div>
         <div class="featured-scenes" id="featuredScenes">
-          <button type="button" data-scene="春节"><span>🧨</span><b>春节</b><small>鞭炮 · 灯笼 · 红包</small></button>
-          <button type="button" data-scene="生日"><span>🎂</span><b>生日</b><small>气球 · 彩带 · 礼花</small></button>
-          <button type="button" data-scene="圣诞"><span>🎄</span><b>圣诞</b><small>白雪 · 礼物 · 金光</small></button>
-          <button type="button" data-scene="双十一"><span>🛍️</span><b>双十一</b><small>红包 · 金币 · SALE</small></button>
+          <button data-scene="春节"><span>🧨</span><b>春节</b><small>鞭炮 · 灯笼 · 红包</small></button>
+          <button data-scene="生日"><span>🎂</span><b>生日</b><small>气球 · 彩带 · 礼花</small></button>
+          <button data-scene="圣诞"><span>🎄</span><b>圣诞</b><small>白雪 · 礼物 · 金光</small></button>
+          <button data-scene="双十一"><span>🛍️</span><b>双十一</b><small>红包 · 金币 · SALE</small></button>
         </div>
 
-        <div class="section-label split"><span>场景库</span><button type="button" id="collapseScenesBtn">收起</button></div>
+        <div class="section-label split"><span>场景库</span><button id="collapseScenesBtn">收起</button></div>
         <div id="sceneLibrary" class="scene-library">
           <div class="scene-tabs" id="sceneTabs">
-            <button type="button" class="active" data-category="festival">节日</button>
-            <button type="button" data-category="season">季节</button>
-            <button type="button" data-category="commerce">商业</button>
-            <button type="button" data-category="event">活动</button>
+            <button class="active" data-category="festival">节日</button>
+            <button data-category="season">季节</button>
+            <button data-category="commerce">商业</button>
+            <button data-category="event">活动</button>
           </div>
           <div id="sceneGrid" class="scene-grid"></div>
         </div>
 
         <div class="chips compact" id="chips">
-          <button type="button">✨ 提升直播间气氛</button>
-          <button type="button">🌙 营造高级梦幻感</button>
-          <button type="button">清空全部特效</button>
+          <button>💚 绿色爱心雨</button>
+          <button>✨ 提升直播间气氛</button>
+          <button>🌙 营造高级梦幻感</button>
+          <button>清空全部特效</button>
         </div>
 
         <div class="section-label">当前特效</div>
-        <div id="effectList" class="effect-list"><div class="empty">暂未生成特效</div></div>
+        <div id="effectList" class="effect-list">
+          <div class="empty">暂未生成特效</div>
+        </div>
 
-        <div class="section-label split"><span>生成历史</span><button type="button" id="clearHistoryBtn">清空</button></div>
-        <div id="promptHistory" class="prompt-history"><div class="empty">还没有生成记录</div></div>
+        <div class="section-label split"><span>自定义特效</span><button id="openStudioFromEffects">管理</button></div>
+        <div id="generatedPresetList" class="prompt-history">
+          <div class="empty">生成后会保存在这里</div>
+        </div>
+
+        <div class="section-label split"><span>生成历史</span><button id="clearHistoryBtn">清空</button></div>
+        <div id="promptHistory" class="prompt-history">
+          <div class="empty">还没有生成记录</div>
+        </div>
 
         <div class="section-label">操作记录</div>
         <div id="logList" class="log-list"></div>
@@ -353,6 +255,76 @@
     </main>
   </div>
 
-  <script src="./app.js?v=69" onload="window.__lingkongMainScriptLoaded=true" onerror="document.getElementById('bootStatus').textContent='完整程序文件加载失败，但仍可使用基础相机。'"></script>
+  <div id="studioScrim" class="studio-scrim hidden"></div>
+  <aside id="studioDrawer" class="studio-drawer" aria-hidden="true">
+    <div class="studio-head">
+      <div><small>LINGKONG CONTROL CENTER</small>
+        <h2>配置与数据</h2>
+      </div>
+      <button id="closeStudioBtn" aria-label="关闭配置面板">×</button>
+    </div>
+
+    <section class="studio-section">
+      <div class="studio-section-title">
+        <div><small>实时指标</small>
+          <h3>互动数据统计</h3>
+        </div><button id="resetStatsBtn">重置</button>
+      </div>
+      <div id="statsGrid" class="stats-grid"></div>
+      <div class="stats-ranking"><span>热门触发</span>
+        <div id="statsRanking">暂无数据</div>
+      </div>
+    </section>
+
+    <section class="studio-section">
+      <div class="studio-section-title">
+        <div><small>ACTION MAPPING</small>
+          <h3>动作与效果绑定</h3>
+        </div><span class="save-state" id="bindingSaveState">自动保存</span>
+      </div>
+      <p class="studio-help">AI 语言生成方案和导入素材都会出现在下拉选项中，选择动作后立即生效。</p>
+      <div id="bindingGrid" class="binding-grid"></div>
+      <button id="resetBindingsBtn" class="secondary full">恢复推荐绑定</button>
+    </section>
+
+    <section class="studio-section">
+      <div class="studio-section-title">
+        <div><small>PRODUCTS</small>
+          <h3>商品管理</h3>
+        </div><button id="addProductBtn">＋ 新增</button>
+      </div>
+      <div id="productEditor" class="product-editor"></div>
+      <button id="saveProductsBtn" class="primary full">保存商品</button>
+    </section>
+
+    <section class="studio-section">
+      <div class="studio-section-title">
+        <div><small>BRAND ASSETS</small>
+          <h3>自定义特效导入</h3>
+        </div>
+      </div>
+      <p class="studio-help">支持 Lottie JSON、PNG、JPG、WebP、GIF。Lottie 使用 Canvas 渲染；素材只保存在当前浏览器。</p>
+      <div class="upload-row">
+        <input id="customEffectName" placeholder="特效名称（可选）" />
+        <input id="customEffectInput" type="file" accept=".json,image/png,image/jpeg,image/webp,image/gif" hidden />
+        <button id="importEffectBtn" class="secondary">选择文件</button>
+      </div>
+      <div id="customEffectList" class="custom-effect-list"></div>
+    </section>
+
+    <section class="studio-section ai-lab">
+      <div class="studio-section-title">
+        <div><small>OPEN-SOURCE AI</small>
+          <h3>浏览器本地生成说明</h3>
+        </div>
+      </div>
+      <p>“即时智能编排”无需下载模型；“本地大模型”基于 Transformers.js + Qwen 0.5B，首次约需数百 MB 下载并要求较新的 Chrome。模型只生成受限特效 JSON，不直接执行任意代码。</p>
+      <div id="aiCapability" class="capability-badges"></div>
+    </section>
+  </aside>
+
+  <script src="https://cdn.jsdelivr.net/npm/lottie-web@5.13.0/build/player/lottie_canvas.min.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
+
 </html>
